@@ -1,7 +1,6 @@
 """Uploads: save, profile, tag role, override sheet classification, remove."""
 from __future__ import annotations
 
-import re
 import shutil
 from pathlib import Path
 
@@ -10,6 +9,7 @@ from fastapi.responses import HTMLResponse
 
 from app.web import templates, workspace_context
 from ppa.intake.profiler import kind_of, profile_file
+from ppa.intake.uploads import guess_role as _guess_role, safe_name as _safe_name, unique_dest
 from ppa.state import store
 from ppa.state.models import FileRecord, RunEvent
 
@@ -17,22 +17,6 @@ router = APIRouter()
 
 MAX_BYTES = 200 * 1024 * 1024
 ROLES = {"client_data", "template", "spa", "other"}
-
-
-def _safe_name(name: str) -> str:
-    base = Path(name).name
-    stem, ext = Path(base).stem, Path(base).suffix.lower()
-    stem = re.sub(r"[^A-Za-z0-9._ -]+", "_", stem).strip(" .") or "file"
-    return f"{stem[:80]}{ext}"
-
-
-def _guess_role(name: str, kind: str) -> str:
-    low = name.lower()
-    if kind in ("pdf", "word") and re.search(r"\b(spa|share purchase|purchase agreement)\b", low):
-        return "spa"
-    if kind == "excel" and re.search(r"\b(template|skeleton|fsa)\b", low):
-        return "template"
-    return "client_data"
 
 
 def _files_panel(request: Request, deal_id: str):
@@ -49,11 +33,7 @@ async def upload(request: Request, deal_id: str, files: list[UploadFile] = File(
         if not up.filename:
             continue
         name = _safe_name(up.filename)
-        dest = dest_dir / name
-        i = 1
-        while dest.exists():
-            dest = dest_dir / f"{Path(name).stem} ({i}){Path(name).suffix}"
-            i += 1
+        dest = unique_dest(dest_dir, name)
         size = 0
         with dest.open("wb") as fh:
             while chunk := await up.read(1024 * 1024):

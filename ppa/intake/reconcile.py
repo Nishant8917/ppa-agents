@@ -1,0 +1,130 @@
+"""Reconciliation checks (deterministic, tolerances from config/checks.yaml).
+
+1. source_arithmetic  — each "Total ..." row in a client table equals the lines above it (in the
+                        client's own units and signs). Catches typos in the client's file.
+2. subtotal_vs_source — FSA subtotals rebuilt from our mapped inputs equal the client's own
+                        total rows for standard totals (PBT, PAT, total assets ...). Catches
+                        dropped, double-counted or mis-mapped lines.
+3. bs_balances        — total assets = total equity + liabilities, every period.
+4. period_continuity  — no gaps in actual years; projections start after the last actual year.
+"""
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+
+from ppa import config
+from ppa.intake import fsa
+from ppa.intake.tables import SourceTable
+from ppa.state.models import CheckResult
+
+TOTAL_LABEL = re.compile(r"^\s*(total|sub[\s-]?total)\b", re.I)
+RESULT_LABEL = re.compile(r"^\s*(profit|loss|net profit|ebitda|ebit|pbt|pat|earnings|gross profit|operating profit)\b", re.I)
+
+
+@lru_cache(maxsize=1)
+def settings() -> dict:
+    return config.load_yaml("checks")
+
+
+def close(a: float, b: float, scale_abs: float | None = None) -> bool:
+    s = settings()
+    tol = max(scale_abs if scale_abs is not None else float(s.get("tolerance_abs", 0.05)),
+              float(s.get("tolerance_pct", 0.001)) * max(abs(a), abs(b)))
+    return abs(a - b) <= tol
+
+
+def fmt(x: float | None) -> str:
+    return "—" if x is None else f"{x:,.2f}"
+
+
+def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
+    """Check each 'Total …' row against the line rows since the previous total/heading change."""
+    out: list[CheckResult] = []
+    block: list = []
+    last_heading = None
+    for row in table.rows:
+        if row.heading != last_heading:
+            block, last_heading = [], row.heading
+        if RESULT_LABEL.match(row.label):
+            block = []            # profit lines are results, not addends; start a fresh block
+            continue
+        if TOTAL_LABEL.match(row.label):
+            if len(block) >= 2:
+                for period, total in row.values.items():
+                    parts = [r.values.get(period) for r in block]
+                    if any(p is None for p in parts):
+                        continue
+                    s = sum(parts)
+                    ok = close(total, s, abs_tol)
+                    if not ok:
+                        out.append(CheckResult(
+                            id=f"src:{row.key}:{period}", name="Client total adds up",
+                            period=period, status="fail", expected=s, actual=total, diff=total - s,
+                            message=(f"In {table.where}, '{row.label}' for {period} is {fmt(total)} but the "
+                                     f"{len(block)} lines above it sum to {fmt(s)} (difference {fmt(total - s)}, "
+                                     f"source units).")))
+                if not any(c.id.startswith(f"src:{row.key}:") for c in out):
+                    out.append(CheckResult(id=f"src:{row.key}", name="Client total adds up", status="pass",
+                                           message=f"'{row.label}' in {table.where} equals the lines above it."))
+            block = []
+            continue
+        block.append(row)
+    return out
+
+
+def subtotal_checks(values: dict[str, dict[str, float]], source_totals: dict[str, dict[str, tuple[float, str]]],
+                    periods: list[str]) -> list[CheckResult]:
+    """values: fsa input id -> period -> value (base unit). source_totals: subtotal id -> period -> (value, where)."""
+    out: list[CheckResult] = []
+    comparable = set(settings().get("comparable_subtotals", []))
+    labels = fsa.by_id()
+    for period in periods:
+        inputs = {k: v[period] for k, v in values.items() if period in v}
+        if not inputs:
+            continue
+        computed = fsa.compute_subtotals(inputs)
+        for sid, per in source_totals.items():
+            if sid not in comparable or period not in per:
+                continue
+            src_val, where = per[period]
+            mine = computed.get(sid, 0.0)
+            ok = close(mine, src_val)
+            out.append(CheckResult(
+                id=f"sub:{sid}:{period}", name=f"{labels[sid].label} matches client", period=period,
+                statement=labels[sid].statement, status="pass" if ok else "fail", expected=src_val, actual=mine,
+                diff=mine - src_val,
+                message=(f"{labels[sid].label} rebuilt from mapped lines = {fmt(mine)}; client's own figure "
+                         f"({where}) = {fmt(src_val)}." + ("" if ok else f" Difference {fmt(mine - src_val)}: "
+                                                            "a line may be unmapped, double-counted or mis-signed."))))
+        has_bs = any(labels[k].statement == "bs" for k in inputs if k in labels)
+        if has_bs:
+            ta, tel = computed.get("total_assets", 0.0), computed.get("total_equity_and_liabilities", 0.0)
+            ok = close(ta, tel)
+            out.append(CheckResult(
+                id=f"bal:{period}", name="Balance sheet balances", statement="bs", period=period,
+                status="pass" if ok else "fail", expected=tel, actual=ta, diff=ta - tel,
+                message=(f"Total assets {fmt(ta)} vs equity + liabilities {fmt(tel)}"
+                         + ("." if ok else f" — out by {fmt(ta - tel)}."))))
+    return out
+
+
+def period_checks(actual: list[str], estimate: list[str]) -> list[CheckResult]:
+    out: list[CheckResult] = []
+    years_a = sorted(int(p[2:4]) for p in actual)
+    gaps = [y for y in range(years_a[0], years_a[-1] + 1) if y not in years_a] if years_a else []
+    if gaps:
+        out.append(CheckResult(id="per:gap", name="No gaps in actual years", status="fail",
+                               message=f"Missing actual year(s): {', '.join(f'FY{y:02d}' for y in gaps)}."))
+    elif years_a:
+        out.append(CheckResult(id="per:gap", name="No gaps in actual years", status="pass",
+                               message=f"Actuals FY{years_a[0]:02d}–FY{years_a[-1]:02d} are continuous."))
+    years_e = sorted(int(p[2:4]) for p in estimate)
+    if years_a and years_e:
+        if years_e[0] != years_a[-1] + 1:
+            out.append(CheckResult(id="per:join", name="Projections follow actuals", status="warn",
+                                   message=f"Last actual FY{years_a[-1]:02d}, first projection FY{years_e[0]:02d}."))
+        else:
+            out.append(CheckResult(id="per:join", name="Projections follow actuals", status="pass",
+                                   message=f"Projections start FY{years_e[0]:02d}, right after the last actual year."))
+    return out

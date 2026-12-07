@@ -3,32 +3,45 @@
   <div class="hd"><h2>Mappings</h2>
     <span class="muted small">client line → GT FSA line</span><span class="spacer"></span>
     {% set low = state.mapping_log | selectattr("confidence", "equalto", "low") | list %}
+    {% if state.mapping_log %}<span class="pill">{{ state.mapping_log | length }} rows</span>{% endif %}
     {% if low %}<span class="pill low">{{ low | length }} low confidence</span>{% endif %}
   </div>
   <div class="bd">
     {% if state.mapping_log %}
-    <table>
-      <thead><tr><th>Source line</th><th>Where</th><th>FSA line</th><th>How</th><th>Confidence</th></tr></thead>
-      <tbody>
-      {% for m in state.mapping_log %}
+    {% macro row(m) %}
         <tr>
           <td>{{ m.source_label }}{% if m.reasoning %}<div class="muted small">{{ m.reasoning }}</div>{% endif %}</td>
-          <td class="mono">{{ m.source.file }}{% if m.source.sheet %} › {{ m.source.sheet }}{% endif %}{% if m.source.cell %} {{ m.source.cell }}{% endif %}</td>
+          <td class="mono">{{ m.source.file }}{% if m.source.sheet %} › {{ m.source.sheet }}{% elif m.source.page %} p.{{ m.source.page }}{% endif %}{% if m.source.cell %} {{ m.source.cell }}{% endif %}
+            {% if m.sample %}<div class="muted">{{ m.sample }}</div>{% endif %}</td>
           <td>
             <select name="fsa_id" hx-post="/deals/{{ deal.id }}/mappings/{{ m.id | q }}"
                     hx-target="#mappings-panel" hx-swap="outerHTML">
-              <option value="" {% if not m.fsa_id %}selected{% endif %}>— unmapped —</option>
-              {% for li in line_items if not li.is_subtotal %}
-              <option value="{{ li.id }}" {% if m.fsa_id == li.id %}selected{% endif %}>{{ li.label }}</option>
+              <option value="unmapped" {% if not m.fsa_id or m.fsa_id == 'unmapped' %}selected{% endif %}>— not an input (total / unmapped) —</option>
+              <option value="ignore" {% if m.fsa_id == 'ignore' %}selected{% endif %}>Ignore this line</option>
+              {% for stmt, title in [("pnl", "P&L"), ("bs", "Balance sheet")] %}
+              <optgroup label="{{ title }}">
+              {% for li in line_items if li.statement == stmt %}
+              <option value="{{ li.id }}" {% if m.fsa_id == li.id %}selected{% endif %}>{{ li.label }}{% if li.is_subtotal %} (total — check only){% endif %}</option>
+              {% endfor %}
+              </optgroup>
               {% endfor %}
             </select>
           </td>
-          <td class="small">{{ m.method | replace("_", " ") }}</td>
+          <td class="small">{{ m.method | replace("_", " ") | replace("llm", "model") | replace("none", "rule") }}</td>
           <td><span class="pill {{ m.confidence }}">{{ m.confidence }}</span></td>
         </tr>
-      {% endfor %}
-      </tbody>
+    {% endmacro %}
+    {% set review = mappings_sorted | rejectattr("method", "in", ["synonym", "client_memory", "user"]) | list %}
+    {% set auto = mappings_sorted | selectattr("method", "in", ["synonym", "client_memory", "user"]) | list %}
+    <table>
+      <thead><tr><th>Source line</th><th>Where</th><th>FSA line</th><th>How</th><th>Confidence</th></tr></thead>
+      <tbody>{% for m in review %}{{ row(m) }}{% endfor %}</tbody>
     </table>
+    {% if auto %}
+    <details style="margin-top:8px"><summary class="muted small">{{ auto | length }} exact matches (synonyms, saved answers, your overrides)</summary>
+      <table><tbody>{% for m in auto %}{{ row(m) }}{% endfor %}</tbody></table>
+    </details>
+    {% endif %}
     {% else %}
     <p class="empty">No mappings yet. They appear here after the Data entry agent runs.</p>
     {% endif %}

@@ -1,0 +1,64 @@
+{% set con = state.consideration %}
+<section class="panel" id="consideration-panel"
+  hx-get="/deals/{{ deal.id }}/panel/consideration" hx-trigger="agents-done from:body" hx-swap="outerHTML">
+  <div class="hd"><h2>Consideration (from the SPA)</h2>
+    {% if con.source_file %}<span class="muted small">{{ con.source_file }}</span>{% endif %}</div>
+  <div class="bd">
+  {% if con.items or con.parties %}
+    <div class="kv" style="margin-bottom:10px">
+      {% for k, v in con.parties.items() %}<span><strong>{{ k | title }}:</strong> {{ v }}</span>{% endfor %}
+    </div>
+    <div class="kv" style="margin-bottom:12px">
+      {% if con.signing_date and con.signing_date.value %}<span>Signed {{ con.signing_date.value }}</span>{% endif %}
+      {% if con.closing_date and con.closing_date.value %}<span>Closing {{ con.closing_date.value }}
+        {% if con.closing_date.sources %}<span class="muted">(cl. {{ con.closing_date.sources[0].clause }})</span>{% endif %}</span>{% endif %}
+      {% if con.pct_acquired and con.pct_acquired.value is not none %}<span>{{ con.pct_acquired.value | num(0) }}% acquired</span>{% endif %}
+      {% if con.price_mechanism %}<span>Mechanism: {{ con.price_mechanism | replace("_", " ") }}</span>{% endif %}
+    </div>
+    <table>
+      <thead><tr><th>Component</th><th class="r">{{ base_label }}</th><th>Clause</th><th>Evidence</th></tr></thead>
+      <tbody>
+      {% for it in con.items %}
+        {% set s = it.amount.sources[0] if it.amount.sources else none %}
+        <tr class="{% if it.type == 'escrow_holdback' %}muted{% endif %}">
+          <td><strong>{{ it.type | replace("_", " ") | capitalize }}</strong>
+            <div class="small">{{ it.description }}</div>
+            {% if it.timing %}<div class="small muted">When: {{ it.timing }}</div>{% endif %}
+            {% if it.conditions %}<div class="small muted">Conditions: {{ it.conditions }}</div>{% endif %}
+            {% if it.needs_fair_value %}<span class="pill blocking">fair value needed</span>{% endif %}
+            {% if it.type == 'escrow_holdback' %}<span class="pill">inside cash, not added</span>{% endif %}
+          </td>
+          <td class="r mono">{{ it.amount.value | num }}{% if it.amount.reasoning and 'maximum' in it.amount.reasoning %}<div class="small muted">max</div>{% endif %}</td>
+          <td class="mono">{{ s.clause if s else "" }}{% if s and s.page %}<div class="muted small">p.{{ s.page }}</div>{% endif %}</td>
+          <td class="small"><q>{{ s.quote if s else "" }}</q> <span class="pill {{ it.amount.confidence }}">{{ it.amount.confidence }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+      <tfoot>
+        {% if con.total_excl_contingent %}
+        <tr class="sub"><td>Total excluding contingent</td><td class="r mono">{{ con.total_excl_contingent.value | num }}</td>
+          <td colspan="2" class="small muted">{{ con.total_excl_contingent.reasoning }}</td></tr>
+        {% endif %}
+        {% if con.contingent_max %}
+        <tr><td>Earn-out maximum (face value)</td><td class="r mono">{{ con.contingent_max.value | num }}</td>
+          <td colspan="2" class="small muted">Not the fair value — the earn-out's fair value at closing is still needed.</td></tr>
+        {% endif %}
+      </tfoot>
+    </table>
+    {% if con.adjustments %}
+    <h3>Price adjustments</h3>
+    <ul class="small">{% for a in con.adjustments %}<li><strong>{{ a.kind | replace("_", " ") }}</strong>: {{ a.description }}
+      {% if a.source %}<span class="muted">(cl. {{ a.source.clause }}, p.{{ a.source.page }})</span>{% endif %}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if con.non_compete %}
+    <h3>Non-compete</h3>
+    <ul class="small">{% for n in con.non_compete.covenants %}<li>{{ n.who }} — {{ n.duration }}{% if n.scope %}: {{ n.scope }}{% endif %}
+      {% if n.source %}<span class="muted">(cl. {{ n.source.clause }}, p.{{ n.source.page }})</span>{% endif %}</li>{% endfor %}</ul>
+    <p class="small muted">Relevant to the Identification agent (possible non-compete intangible).</p>
+    {% endif %}
+    {% if con.terms.unverified_quotes %}<div class="callout bad small">{{ con.terms.unverified_quotes | length }} quote(s) not found verbatim — check them.</div>{% endif %}
+  {% else %}
+    <p class="empty">Upload the SPA (tagged “SPA”) and run the SPA reader.</p>
+  {% endif %}
+  </div>
+</section>

@@ -96,17 +96,37 @@ class MappingDecision(BaseModel):
     id: str
     source: SourceRef
     source_label: str
-    fsa_id: str | None                          # None = unmapped
-    method: Literal["client_memory", "synonym", "fuzzy", "llm", "user"]
+    fsa_id: str | None                          # None = unmapped; "ignore" = deliberately skipped
+    method: Literal["client_memory", "synonym", "fuzzy", "llm", "user", "none"]
     confidence: Confidence
     reasoning: str | None = None
     status: Status = "suggested"
+    statement: str | None = None                # pnl | bs
+    is_subtotal: bool = False                   # source row is a total (used for checks, not input)
+    sample: str | None = None                   # e.g. "FY24A 1,204.5 (₹ lakh)"
+
+
+class CheckResult(BaseModel):
+    id: str
+    name: str
+    statement: str | None = None
+    period: str | None = None
+    status: Literal["pass", "fail", "warn"]
+    expected: float | None = None
+    actual: float | None = None
+    diff: float | None = None
+    message: str = ""
 
 
 class Financials(BaseModel):
-    # line-item id -> period label -> Val[float]
+    # line-item id -> period label -> Val[float], in the deal's base unit, GT sign convention
     historicals: dict[str, dict[str, Val[float]]] = {}
     projections: dict[str, dict[str, Val[float]]] = {}
+    periods_actual: list[str] = []
+    periods_estimate: list[str] = []
+    unit: str | None = None                     # base unit the values are stored in
+    checks: list[CheckResult] = []
+    tables: list[dict[str, Any]] = []           # summary of every source table read
 
 
 class ConsiderationItem(BaseModel):
@@ -123,6 +143,14 @@ class Consideration(BaseModel):
     price_mechanism: Literal["completion_accounts", "locked_box", "fixed"] | None = None
     items: list[ConsiderationItem] = []
     total_excl_contingent: Val[float] | None = None   # computed in Python, never by the model
+    contingent_max: Val[float] | None = None          # face value of earn-outs; NOT fair value
+    parties: dict[str, str] = {}                       # buyer, seller(s), target
+    signing_date: Val[str] | None = None
+    closing_date: Val[str] | None = None
+    pct_acquired: Val[float] | None = None
+    adjustments: list[dict[str, Any]] = []             # net debt, working capital, leakage
+    non_compete: dict[str, Any] | None = None
+    source_file: str | None = None
     terms: dict[str, Any] = {}
 
 
@@ -159,3 +187,4 @@ class DealState(BaseModel):
     agents: dict[str, AgentState] = {}
     run_log: list[RunEvent] = []
     output_workbook: str | None = None          # path relative to the deal's run folder
+    output_report: dict[str, Any] = {}          # what the writer did (cells written, placeholders, skips)

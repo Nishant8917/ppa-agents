@@ -4,6 +4,20 @@
 <p class="sub">Each deal holds its uploads, agent runs, questions and output workbook.</p>
 
 <section class="panel">
+  <div class="hd"><h2>Try it with synthetic data</h2><span class="muted small">fictional company, no client data</span></div>
+  <div class="bd demo">
+    <form method="post" action="/demo"><input type="hidden" name="kind" value="minimal">
+      <button class="btn" type="submit">Demo 1 · one messy workbook</button></form>
+    <span class="muted small">P&amp;L in ₹ lakh, balance sheet in ₹ with years down the rows, odd labels, a hidden sheet and a planted error.</span>
+  </div>
+  <div class="bd demo" style="border-top:1px solid var(--line)">
+    <form method="post" action="/demo"><input type="hidden" name="kind" value="full">
+      <button class="btn primary" type="submit">Demo 2 · full client pack + SPA</button></form>
+    <span class="muted small">Audited accounts (Excel + PDF), 7-year plan in ₹ crore, customer list, asset register and the SPA.</span>
+  </div>
+</section>
+
+<section class="panel">
   <div class="hd"><h2>New deal</h2></div>
   <div class="bd">
     <form method="post" action="/deals">

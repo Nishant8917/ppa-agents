@@ -3,10 +3,18 @@
   <div class="hd"><h2>Workbook</h2></div>
   <div class="bd">
     {% if state.output_workbook %}
-      <a class="btn primary" href="/deals/{{ deal.id }}/download">Download filled workbook</a>
+      <p style="margin-top:0"><a class="btn primary" href="/deals/{{ deal.id }}/download">Download filled workbook</a></p>
+      {% set r = state.output_report %}
+      {% if r %}
+      <p class="small">{{ r.summary }}</p>
+      <p class="small muted">Every filled cell has a comment naming its source. Subtotals are live Excel formulas.
+        Extra sheets: Checks, Mapping, Questions{% if state.consideration.items %}, Consideration{% endif %}.</p>
+      {% if r.placeholders %}<p class="small">Placeholders (yellow): <span class="mono">{{ r.placeholders | join(", ") }}</span></p>{% endif %}
+      {% if r.skipped_formula %}<p class="small">Formula cells left untouched: <span class="mono">{{ r.skipped_formula[:10] | join(", ") }}</span></p>{% endif %}
+      {% endif %}
     {% else %}
-      <p class="empty">No workbook yet. Upload GT's FSA template (tag it “GT template”) and run the agents;
-      the filled copy appears here with yellow placeholders and comments for anything still pending.</p>
+      <p class="empty">No workbook yet. Run the agents: the filled FSA workbook appears here. To fill GT's own
+      template, upload it and tag it “GT template”; otherwise a GT-style FSA layout is generated.</p>
     {% endif %}
   </div>
 </section>

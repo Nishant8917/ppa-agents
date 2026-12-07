@@ -1,10 +1,101 @@
+import json
+import re
+import shutil
+from pathlib import Path
+
 import pytest
 
 from ppa import config
+from ppa.llm import provider as llm_provider
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "fixtures" / "synthetic"
 
 
 @pytest.fixture(autouse=True)
 def tmp_data_dir(tmp_path, monkeypatch):
-    """Every test gets its own empty data/ so nothing touches real deal folders."""
+    """Every test gets its own empty data/ and local/ so nothing touches real deal folders or the
+    real client mapping memory, and the model defaults to a mock (never a paid call)."""
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "LOCAL_DIR", tmp_path / "local")
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
     return tmp_path / "data"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def synthetic_fixtures():
+    """Fixtures are committed; regenerate them if missing (e.g. a fresh checkout without them)."""
+    if not (FIXTURES / "acme_full" / "Acme_SPA.pdf").exists():
+        from ppa.tools.make_synthetic import main
+        main(["--out", str(FIXTURES)])
+    return FIXTURES
+
+
+# ---------------------------------------------------------------------------- recorded model answers
+MAPPING_ANSWERS = {   # what the model answered on the live run (cassette)
+    "changes in inventories of fg & wip": ("changes_in_inventories", "high"),
+    "capital expenditure": ("ignore", "medium"),
+    "total income": ("unmapped", "medium"),
+    "total expenses": ("unmapped", "medium"),
+}
+
+
+def _mapping_reply(req):
+    rows = re.findall(r"^#(\d+) \| ([^|]+) \|", req.user_content, re.M)
+    out = []
+    for n, label in rows:
+        fid, conf = MAPPING_ANSWERS.get(label.strip().lower(), ("unmapped", "low"))
+        out.append({"row": int(n), "fsa_id": fid, "confidence": conf, "reasoning": "recorded answer"})
+    return {"mappings": out}
+
+
+SPA_REPLY = {
+    "buyer": "Zenith Holdings Inc", "sellers": ["R. Example", "S. Specimen"], "target": "Acme Components Pvt Ltd",
+    "signing_date": {"iso": "2024-06-20", "cite": {"clause": None, "page": 1,
+                     "quote": "This Share Purchase Agreement is made on 20 June 2024 (the Execution Date)"}},
+    "closing_date": {"iso": "2024-07-15", "cite": {"clause": "1.1", "page": 1,
+                     "quote": "Closing Date means 15 July 2024 or such other date as the Parties agree in writing."}},
+    "pct_acquired_text": "100%",
+    "pct_cite": {"clause": "1.1", "page": 1, "quote": "representing 100% of its"},
+    "price_mechanism": "completion_accounts",
+    "components": [
+        {"type": "cash_at_close", "description": "Closing Payment in cash", "amount_text": "INR 1,250,000,000",
+         "cite": {"clause": "3.2", "page": 2, "quote": "INR 1,250,000,000 (Indian Rupees one hundred and twenty five crore) in cash"}},
+        {"type": "deferred", "description": "Deferred Consideration", "amount_text": "INR 150,000,000",
+         "timing": "12 months after Closing",
+         "cite": {"clause": "3.3", "page": 2, "quote": "The Purchaser shall pay to the Sellers INR 150,000,000 on the"}},
+        {"type": "contingent_earnout", "description": "Earn-out on FY26 EBITDA", "amount_text": "INR 200,000,000",
+         "amount_is_maximum": True, "conditions": "FY26 EBITDA >= INR 320,000,000, linear to INR 380,000,000",
+         "cite": {"clause": "3.4", "page": 2, "quote": "an additional amount of up to INR 200,000,000"}},
+        {"type": "escrow_holdback", "description": "Escrow out of Closing Payment", "amount_text": "INR 125,000,000",
+         "part_of_component": "cash_at_close",
+         "cite": {"clause": "3.5", "page": 2, "quote": "Out of the Closing Payment, INR 125,000,000 shall be deposited"}},
+    ],
+    "adjustments": [{"kind": "working_capital", "description": "Rupee for rupee vs Target Working Capital",
+                     "cite": {"clause": "4.1", "page": 2, "quote": "which Closing Working Capital exceeds (or falls short of) Target Working Capital."}}],
+    "non_compete": [{"who": "Each Seller", "duration_text": "three (3) years", "scope": "India",
+                     "cite": {"clause": "9.1", "page": 3, "quote": "Each Seller undertakes that for a period of three (3) years"}}],
+    "open_points": ["FY26 EBITDA is defined in Schedule 4, which is not attached."],
+}
+
+
+def recorded_reply(req):
+    if req.agent == "data_entry":
+        return _mapping_reply(req)
+    if req.agent == "spa_reader":
+        return SPA_REPLY
+    raise llm_provider.LLMError("no recording")
+
+
+@pytest.fixture
+def recorded_llm(monkeypatch):
+    mock = llm_provider.MockProvider(recorded_reply)
+    monkeypatch.setattr(llm_provider, "get_provider", lambda name=None: mock)
+    return mock
+
+
+def load_into_deal(deal_id: str, folder: str, only: list[str] | None = None):
+    from ppa.intake.uploads import add_local_file
+    for f in sorted((FIXTURES / folder).iterdir()):
+        if only is None or f.name in only:
+            add_local_file(deal_id, f)

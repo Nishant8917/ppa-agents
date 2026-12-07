@@ -46,6 +46,8 @@ synonyms:
   changes_in_inventories:
     - changes in inventories
     - changes in inventories of finished goods, work-in-progress and stock-in-trade
+    - changes in inventories of finished goods and work-in-progress
+    - changes in inventories of finished goods and work in progress
     - increase/decrease in stock
     - (increase)/decrease in inventories
     - change in stock
@@ -75,7 +77,6 @@ synonyms:
   total_operating_expenses:
     - total operating expenses
     - total operating costs
-    - total expenditure
   ebitda:
     - ebitda
     - operating ebitda
@@ -153,12 +154,15 @@ synonyms:
     - fixed assets
     - net fixed assets
     - net block
+    - fixed assets (net block)
+    - fixed assets net block
     - pp&e
     - property and equipment, net
   cwip:
     - capital work-in-progress
     - capital work in progress
     - cwip
+    - capital wip
     - construction in progress
   right_of_use_assets:
     - right-of-use assets
@@ -330,7 +334,6 @@ synonyms:
     - short-term provisions
     - short term provisions
     - provisions (current)
-    - provisions
     - provision for tax
   total_non_current_liabilities:
     - total non-current liabilities

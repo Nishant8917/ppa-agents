@@ -39,22 +39,12 @@ def test_planned_agents_blocked_and_precheck():
     assert state.agents["assembly"].status == "not_built"
 
 
-def test_data_entry_stub_raises_questions():
+def test_data_entry_blocked_until_client_files():
     _deal()
     with store.edit("t-deal") as s:
-        s.files.append(FileRecord(name="a.xlsx", original_name="a.xlsx", kind="excel", size_bytes=1,
-                                  sheets=[SheetProfile(name="P&L", classification="pnl",
-                                                       classification_confidence="high")]))
+        s.files.append(FileRecord(name="spa.pdf", original_name="spa.pdf", kind="pdf", size_bytes=1, role="spa"))
     state = runner.run_agent("t-deal", "data_entry")
-    ids = {q.id for q in state.questions}
-    assert "data_entry:missing:bs" in ids and "data_entry:unit" in ids
-    assert state.agents["data_entry"].status == "blocked"            # blocking questions open
-
-    # Answering both blocking questions unblocks it on re-run.
-    for qid in ("data_entry:missing:bs", "data_entry:unit"):
-        runner.answer_question("t-deal", qid, "x")
-    state = runner.run_agent("t-deal", "data_entry")
-    assert state.agents["data_entry"].status == "done"
+    assert state.agents["data_entry"].status == "blocked"
 
 
 class _Rogue(Agent):

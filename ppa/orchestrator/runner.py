@@ -141,9 +141,29 @@ def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
         st.last_run = now_iso()
         store.save(state, snapshot_dir=run_dir)
 
+    _export(state, ctx)
     store.log_event(state, RunEvent(kind="run_end", message=f"run {run_ts}"))
     store.save(state, snapshot_dir=run_dir)
     return state
+
+
+def _export(state: DealState, ctx: RunContext) -> None:
+    """Write the FSA workbook after every run that has something to write."""
+    if not (state.financials.historicals or state.financials.projections or state.consideration.items):
+        return
+    try:
+        from ppa.excel.writer import export
+        out = ctx.run_dir / "output.xlsx"
+        report = export(state, ctx.upload_dir, out)
+        state.output_workbook = f"{ctx.run_ts}/output.xlsx"
+        state.output_report = {"summary": report.summary(), "template": report.template,
+                               "written": report.written, "placeholders": report.placeholders,
+                               "skipped_formula": report.skipped_formula, "unplaced": report.unplaced}
+        store.log_event(state, RunEvent(kind="info", message=report.summary()))
+    except Exception as exc:
+        store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
+                                        message=f"workbook export failed: {type(exc).__name__}: {exc}",
+                                        data={"traceback": traceback.format_exc()[-2000:]}))
 
 
 class LazyLLM:

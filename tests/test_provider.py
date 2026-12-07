@@ -85,9 +85,13 @@ def test_args_have_required_flags_and_no_forbidden_ones(tmp_path, monkeypatch):
     args = p.build_args(_req(tmp_path, role="judgement"), {"type": "object"}, tmp_path / "sys.md")
     joined = " ".join(args)
     for flag in ("-p", "--output-format json", "--system-prompt-file", "--max-turns 1",
-                 "--model opus", "--no-session-persistence", "--max-budget-usd", "--json-schema"):
+                 "--model opus", "--no-session-persistence", "--max-budget-usd"):
         assert flag in joined
+    assert "--json-schema" not in joined          # schema goes in the prompt by default
     assert args[args.index("--tools") + 1] == ""
+    monkeypatch.setenv("CLAUDE_CODE_JSON_SCHEMA", "1")
+    args2 = " ".join(p.build_args(_req(tmp_path, role="judgement"), {"type": "object"}, tmp_path / "sys.md"))
+    assert "--json-schema" in args2 and "--max-turns 2" in args2
     for forbidden in ("--bare", "--dangerously-skip-permissions", "--setting-sources"):
         assert forbidden not in joined
 

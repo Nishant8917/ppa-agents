@@ -1,0 +1,48 @@
+<section class="panel" id="fsa-panel"
+  hx-get="/deals/{{ deal.id }}/panel/fsa" hx-trigger="agents-done from:body" hx-swap="outerHTML">
+  <div class="hd"><h2>FSA preview</h2>
+    {% if fsa %}<span class="muted small">{{ fsa.unit }} · subtotals recomputed, as the workbook formulas do</span>{% endif %}
+    <span class="spacer"></span>
+    {% if state.financials.checks %}
+      <span class="pill high">{{ checks_passed }} checks passed</span>
+      {% if checks_failed %}<span class="pill blocking">{{ checks_failed | length }} failed</span>{% endif %}
+    {% endif %}
+  </div>
+  <div class="bd">
+  {% if fsa and fsa.grids %}
+    {% if checks_failed %}
+    <div class="callout bad">
+      {% for c in checks_failed[:6] %}<div>✗ {{ c.message }}</div>{% endfor %}
+      {% if checks_failed | length > 6 %}<div class="muted small">… and {{ checks_failed | length - 6 }} more (see the Checks sheet)</div>{% endif %}
+    </div>
+    {% endif %}
+    {% for stmt, title in [("pnl", "FSA P&L"), ("bs", "FSA BS")] if stmt in fsa.grids %}
+    <details {% if loop.first %}open{% endif %} class="fsa">
+      <summary><strong>{{ title }}</strong></summary>
+      <div class="scroll">
+      <table class="grid-num">
+        <thead><tr><th>Line item</th>{% for p in fsa.periods %}<th class="r {% if p.endswith('E') %}est{% endif %}">{{ p }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for r in fsa.grids[stmt] %}
+          <tr class="{% if r.sub %}sub{% endif %}">
+            <td>{{ r.label }}</td>
+            {% for c in r.cells %}
+              <td class="r {% if c.conf == 'low' %}lowc{% endif %}" title="{{ c.tip }}">{{ c.v | num }}</td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+        {% if stmt == "bs" %}
+          <tr class="chk"><td>Check: assets − (equity + liabilities)</td>
+          {% for b in fsa.balance %}<td class="r {% if b|abs > 0.05 %}badc{% else %}okc{% endif %}">{{ "✓" if b|abs <= 0.05 else b | num }}</td>{% endfor %}</tr>
+        {% endif %}
+        </tbody>
+      </table>
+      </div>
+    </details>
+    {% endfor %}
+    <p class="muted small" style="margin:8px 0 0">Hover a number to see its source cell. Columns marked E are projections.</p>
+  {% else %}
+    <p class="empty">Run the Data entry agent to see the client's figures in GT's FSA layout.</p>
+  {% endif %}
+  </div>
+</section>

@@ -1,0 +1,118 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 1262 >>
+stream
+BT
+/F1 10 Tf
+14 TL
+50 800 Td
+(SHARE PURCHASE AGREEMENT) Tj T*
+(SYNTHETIC DOCUMENT FOR SOFTWARE TESTING - NOT A REAL TRANSACTION) Tj T*
+() Tj T*
+(This Share Purchase Agreement is made on 20 June 2024 \(the Execution Date\) between:) Tj T*
+(\(1\) Zenith Holdings Inc, a company incorporated in Delaware \(the Purchaser\);) Tj T*
+(\(2\) R. Example and S. Specimen \(together, the Sellers\); and) Tj T*
+(\(3\) Acme Components Pvt Ltd, a company incorporated in India \(the Company\).) Tj T*
+() Tj T*
+(1. DEFINITIONS AND INTERPRETATION) Tj T*
+(1.1 In this Agreement:) Tj T*
+(Closing Date means 15 July 2024 or such other date as the Parties agree in writing.) Tj T*
+(Sale Shares means 1,000,000 equity shares of the Company, representing 100% of its) Tj T*
+(issued and paid-up share capital on a fully diluted basis.) Tj T*
+(Target Working Capital means INR 180,000,000.) Tj T*
+(FY26 EBITDA means the audited EBITDA of the Company for the financial year ending) Tj T*
+(31 March 2026, computed in accordance with Schedule 4.) Tj T*
+() Tj T*
+(2. SALE AND PURCHASE) Tj T*
+(2.1 Subject to the terms of this Agreement, the Sellers shall sell and the Purchaser) Tj T*
+(shall purchase the Sale Shares, free from all Encumbrances, with effect from the Closing Date.) Tj T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 1668 >>
+stream
+BT
+/F1 10 Tf
+14 TL
+50 800 Td
+(3. PURCHASE PRICE) Tj T*
+(3.1 The aggregate consideration for the Sale Shares \(the Purchase Price\) shall be the sum of) Tj T*
+(the Closing Payment, the Deferred Consideration and the Earn-out Consideration \(if any\).) Tj T*
+(3.2 Closing Payment. On the Closing Date the Purchaser shall pay to the Sellers) Tj T*
+(INR 1,250,000,000 \(Indian Rupees one hundred and twenty five crore\) in cash, subject to) Tj T*
+(adjustment under Clause 4.) Tj T*
+(3.3 Deferred Consideration. The Purchaser shall pay to the Sellers INR 150,000,000 on the) Tj T*
+(date falling twelve \(12\) months after the Closing Date. No interest accrues on this amount.) Tj T*
+(3.4 Earn-out Consideration. If FY26 EBITDA is equal to or greater than INR 320,000,000, the) Tj T*
+(Purchaser shall pay to the Sellers an additional amount of up to INR 200,000,000, calculated) Tj T*
+(on a straight-line basis between FY26 EBITDA of INR 320,000,000 \(nil\) and INR 380,000,000) Tj T*
+(\(the full amount\), payable within 60 days of the audited FY26 accounts.) Tj T*
+(3.5 Escrow. Out of the Closing Payment, INR 125,000,000 shall be deposited with the Escrow) Tj T*
+(Agent and held for eighteen \(18\) months as security for claims under the Warranties.) Tj T*
+() Tj T*
+(4. PRICE ADJUSTMENT) Tj T*
+(4.1 The Closing Payment shall be increased \(or decreased\) rupee for rupee by the amount by) Tj T*
+(which Closing Working Capital exceeds \(or falls short of\) Target Working Capital.) Tj T*
+(4.2 The Closing Payment shall be decreased by Closing Net Debt, as shown in the Completion) Tj T*
+(Accounts prepared under Schedule 3 within 60 days after the Closing Date.) Tj T*
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 741 >>
+stream
+BT
+/F1 10 Tf
+14 TL
+50 800 Td
+(5. CONDITIONS PRECEDENT) Tj T*
+(5.1 Closing is conditional on the approval of the Competition Commission of India, if required.) Tj T*
+() Tj T*
+(9. RESTRICTIVE COVENANTS) Tj T*
+(9.1 Each Seller undertakes that for a period of three \(3\) years from the Closing Date it shall) Tj T*
+(not, directly or indirectly, carry on or be engaged in any business that competes with the) Tj T*
+(business of the Company in India, nor solicit any customer or employee of the Company.) Tj T*
+() Tj T*
+(12. GOVERNING LAW) Tj T*
+(12.1 This Agreement is governed by the laws of India. Courts at Mumbai have jurisdiction.) Tj T*
+() Tj T*
+(IN WITNESS WHEREOF the Parties have executed this Agreement on the Execution Date.) Tj T*
+ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000127 00000 n 
+0000000224 00000 n 
+0000000350 00000 n 
+0000001664 00000 n 
+0000001790 00000 n 
+0000003510 00000 n 
+0000003636 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+4428
+%%EOF

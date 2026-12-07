@@ -57,14 +57,34 @@ def test_full_ui_flow():
     assert r.status_code == 200
     _wait(deal_id)
     state = store.load(deal_id)
-    assert state.agents["data_entry"].status == "done"
+    assert state.agents["data_entry"].status in ("done", "blocked")   # tiny file: BS can't balance
     assert state.agents["spa_reader"].status == "blocked"            # no SPA uploaded
     r = client.get(f"/deals/{deal_id}/panel/agents?polling=1")
     assert r.headers.get("HX-Trigger") == "agents-done"
-    for p in ("files", "mappings", "questions", "workbook"):
+    for p in ("files", "mappings", "questions", "workbook", "fsa", "consideration"):
         assert client.get(f"/deals/{deal_id}/panel/{p}").status_code == 200
     assert client.get(f"/deals/{deal_id}/log").status_code == 200
-    assert client.get(f"/deals/{deal_id}/download").status_code == 404
+    assert "Revenue from operations" in client.get(f"/deals/{deal_id}/panel/fsa").text
+    assert client.get(f"/deals/{deal_id}/download").status_code == 200
+
+
+def test_demo_deal_end_to_end(recorded_llm):
+    r = client.post("/demo", data={"kind": "full"}, follow_redirects=False)
+    deal_id = r.headers["location"].rsplit("/", 1)[-1]
+    client.post(f"/deals/{deal_id}/run", data={})
+    _wait(deal_id, timeout=30)
+    state = store.load(deal_id)
+    assert state.agents["data_entry"].status == "done" and state.agents["spa_reader"].status == "done"
+    page = client.get(f"/deals/{deal_id}").text
+    assert "1,400.0" in page and "fair value needed" in page and "FSA P&amp;L" in page
+    wb = client.get(f"/deals/{deal_id}/download")
+    assert wb.status_code == 200 and len(wb.content) > 5000
+    # answering a question re-runs the agent
+    q = next(q for q in state.questions if q.agent == "spa_reader" and q.options)
+    r = client.post(f"/deals/{deal_id}/questions/{q.id}/answer", data={"answer": q.options[0]})
+    assert r.status_code == 200
+    _wait(deal_id, timeout=30)
+    assert next(x for x in store.load(deal_id).questions if x.id == q.id).answer == q.options[0]
 
 
 def test_unknown_deal_404():

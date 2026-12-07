@@ -228,15 +228,18 @@ class ClaudeCodeProvider:
     def build_args(self, req: LLMRequest, schema_json: dict, system_file: Path) -> list[str]:
         model = req.model or setting(f"LLM_MODEL_{req.role.upper()}") or DEFAULT_ALIASES[req.role]
         budget = req.max_budget_usd or float(setting("LLM_MAX_BUDGET_USD_PER_CALL", "0.50"))
+        # The schema always travels in the prompt (build_prompt) and is validated with pydantic.
+        # --json-schema is opt-in: Claude Code answers it through an internal tool turn, so it needs
+        # --max-turns 2 and cost far more in testing; it is also unsafe through claude.cmd quoting.
+        use_flag = self.kind == "exe" and str(setting("CLAUDE_CODE_JSON_SCHEMA", "0")).lower() in ("1", "true", "yes")
         args = [self.exe, "-p", "--output-format", "json",
                 "--system-prompt-file", str(system_file),
                 "--tools", "",
-                "--max-turns", "1",
+                "--max-turns", "2" if use_flag else "1",
                 "--model", model,
                 "--no-session-persistence",
                 "--max-budget-usd", f"{budget:.2f}"]
-        if self.kind == "exe":
-            # Only with a real executable: cmd.exe would mangle the quotes in a JSON argument.
+        if use_flag:
             args += ["--json-schema", json.dumps(schema_json, separators=(",", ":"))]
         return args
 

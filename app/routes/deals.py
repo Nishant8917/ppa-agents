@@ -11,7 +11,7 @@ from ppa.state.models import DealMeta, RunEvent
 
 router = APIRouter()
 
-PANELS = {"files", "mappings", "questions", "agents", "workbook"}
+PANELS = {"files", "mappings", "questions", "agents", "workbook", "fsa", "consideration"}
 
 
 def _load(deal_id: str):
@@ -35,6 +35,39 @@ def create_deal(name: str = Form(...), target: str = Form(""), acquirer: str = F
                     acquirer=acquirer.strip(), client=client.strip(), standard=standard,
                     currency=currency, base_unit=base_unit, valuation_date=valuation_date or None)
     store.create_deal(meta)
+    return RedirectResponse(f"/deals/{meta.id}", status_code=303)
+
+
+DEMOS = {
+    "minimal": ("Demo: Acme (messy single workbook)", ["acme_minimal"]),
+    "full": ("Demo: Acme (full pack + SPA)", ["acme_full"]),
+}
+
+
+@router.post("/demo")
+def create_demo(kind: str = Form("full")):
+    """One click: a deal pre-loaded with the synthetic fixtures (no client data)."""
+    from ppa.config import ROOT
+    from ppa.intake.uploads import add_local_file
+    if kind not in DEMOS:
+        raise HTTPException(400, "unknown demo")
+    name, folders = DEMOS[kind]
+    meta = DealMeta(id=store.new_deal_id(name), name=name, target="Acme Components Pvt Ltd",
+                    acquirer="Zenith Holdings Inc", client="acme-demo", standard="INDAS103",
+                    currency="INR", base_unit="INR_mn")
+    store.create_deal(meta)
+    for folder in folders:
+        src = ROOT / "fixtures" / "synthetic" / folder
+        if not src.exists():
+            raise HTTPException(500, "Synthetic fixtures missing: run python -m ppa.tools.make_synthetic")
+        for f in sorted(src.iterdir()):
+            if f.is_file() and not f.name.startswith("."):
+                rec = add_local_file(meta.id, f)
+        if kind == "full":   # the SPA exists as PDF and Word: keep the PDF as the SPA, park the copy
+            with store.edit(meta.id) as state:
+                for r in state.files:
+                    if r.kind == "word" and r.role == "spa":
+                        r.role = "other"
     return RedirectResponse(f"/deals/{meta.id}", status_code=303)
 
 

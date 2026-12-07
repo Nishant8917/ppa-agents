@@ -1,0 +1,61 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 1125 >>
+stream
+BT
+/F1 10 Tf
+14 TL
+50 800 Td
+(Acme Components Pvt Ltd) Tj T*
+(Statement of Profit and Loss for the year ended 31 March 2024) Tj T*
+(\(Rs. in lakhs\)) Tj T*
+() Tj T*
+(Particulars Note FY 2023-24 FY 2022-23) Tj T*
+() Tj T*
+(Revenue from operations 21 10,800.00 9,450.00) Tj T*
+(Other operating revenue 21 180.00 150.00) Tj T*
+(Other income 22 90.00 80.00) Tj T*
+(Total income 11,070.00 9,680.00) Tj T*
+(Expenses) Tj T*
+(Cost of materials consumed 23 5,300.00 4,680.00) Tj T*
+(Changes in inventories of finished goods and work-in-progress 24 60.00 \(100.00\)) Tj T*
+(Employee benefits expense 25 1,280.00 1,120.00) Tj T*
+(Finance costs 26 100.00 120.00) Tj T*
+(Depreciation and amortisation expense 3 360.00 320.00) Tj T*
+(Other expenses 27 1,550.00 1,380.00) Tj T*
+(Total expenses 8,650.00 7,520.00) Tj T*
+(Profit before tax 2,420.00 2,160.00) Tj T*
+(Current tax 580.00 520.00) Tj T*
+(Deferred tax 30.00 25.00) Tj T*
+(Profit for the year 1,810.00 1,615.00) Tj T*
+() Tj T*
+(The accompanying notes form an integral part of these financial statements.) Tj T*
+(This is a synthetic document generated for software testing.) Tj T*
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000212 00000 n 
+0000000338 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1515
+%%EOF

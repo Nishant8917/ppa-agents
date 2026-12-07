@@ -28,7 +28,7 @@ def answer(request: Request, deal_id: str, qid: str, answer: str = Form(...)):
     return resp
 
 
-@router.post("/deals/{deal_id}/mappings/{mid}", response_class=HTMLResponse)
+@router.post("/deals/{deal_id}/mappings/{mid:path}", response_class=HTMLResponse)
 def override_mapping(request: Request, deal_id: str, mid: str, fsa_id: str = Form(...)):
     with store.edit(deal_id) as state:
         m = next((m for m in state.mapping_log if m.id == mid), None)

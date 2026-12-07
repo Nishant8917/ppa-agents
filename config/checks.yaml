@@ -1,0 +1,8 @@
+# Reconciliation tolerances (deterministic checks in ppa/intake/reconcile.py). Overridable in local/checks.yaml.
+tolerance_abs: 0.05          # in the deal's base unit (e.g. ₹ million): differences below this always pass
+tolerance_pct: 0.001         # or 0.1% of the larger number, whichever is bigger
+materiality_pct: 0.005       # unmapped source rows above 0.5% of revenue (P&L) / total assets (BS) raise a question
+
+# Mapped subtotals whose definition is standard enough to compare with the client's own total row.
+comparable_subtotals: [pbt, pat, total_assets, total_equity_and_liabilities, total_non_current_assets,
+                       total_current_assets, total_equity, total_non_current_liabilities, total_current_liabilities]

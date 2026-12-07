@@ -6,7 +6,7 @@
 <div class="kv sub">
   {% if deal.target %}<span>Target: {{ deal.target }}</span>{% endif %}
   {% if deal.acquirer %}<span>Acquirer: {{ deal.acquirer }}</span>{% endif %}
-  <span>{{ deal.standard }}</span><span>Base unit: {{ deal.base_unit }}</span>
+  <span>{{ deal.standard }}</span><span>Base unit: {{ base_label }}</span>
   {% if deal.valuation_date %}<span>Valuation date: {{ deal.valuation_date }}</span>{% endif %}
   <a href="/deals/{{ deal.id }}/log">Run log →</a>
 </div>
@@ -16,12 +16,14 @@
 <div class="grid">
   <div>
     {% include "partials/files.html" %}
+    {% include "partials/fsa.html" %}
+    {% include "partials/consideration.html" %}
     {% include "partials/mappings.html" %}
-    {% include "partials/workbook.html" %}
   </div>
   <div>
     {% include "partials/agents.html" %}
     {% include "partials/questions.html" %}
+    {% include "partials/workbook.html" %}
   </div>
 </div>
 {% endblock %}

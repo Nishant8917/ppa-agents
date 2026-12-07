@@ -1,0 +1,10 @@
+# Client data and machine-specific overlay: never tracked (CLAUDE.md section 2)
+local/
+data/
+Master SHeet refernce/
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store

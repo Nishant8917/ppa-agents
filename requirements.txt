@@ -1,0 +1,17 @@
+# Pure-Python / prebuilt-wheel packages only (Windows-safe, no compiler). Pinned.
+fastapi==0.115.6
+uvicorn==0.34.0
+jinja2==3.1.5
+python-multipart==0.0.20
+pydantic==2.10.4
+python-dotenv==1.0.1
+pyyaml==6.0.2
+openpyxl==3.1.5
+xlrd==2.0.1
+pandas==2.2.3
+rapidfuzz==3.11.0
+pdfplumber==0.11.5
+pypdf==5.1.0
+python-docx==1.1.2
+httpx==0.28.1
+pytest==8.3.4

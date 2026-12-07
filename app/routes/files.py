@@ -1,0 +1,115 @@
+"""Uploads: save, profile, tag role, override sheet classification, remove."""
+from __future__ import annotations
+
+import re
+import shutil
+from pathlib import Path
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse
+
+from app.web import templates, workspace_context
+from ppa.intake.profiler import kind_of, profile_file
+from ppa.state import store
+from ppa.state.models import FileRecord, RunEvent
+
+router = APIRouter()
+
+MAX_BYTES = 200 * 1024 * 1024
+ROLES = {"client_data", "template", "spa", "other"}
+
+
+def _safe_name(name: str) -> str:
+    base = Path(name).name
+    stem, ext = Path(base).stem, Path(base).suffix.lower()
+    stem = re.sub(r"[^A-Za-z0-9._ -]+", "_", stem).strip(" .") or "file"
+    return f"{stem[:80]}{ext}"
+
+
+def _guess_role(name: str, kind: str) -> str:
+    low = name.lower()
+    if kind in ("pdf", "word") and re.search(r"\b(spa|share purchase|purchase agreement)\b", low):
+        return "spa"
+    if kind == "excel" and re.search(r"\b(template|skeleton|fsa)\b", low):
+        return "template"
+    return "client_data"
+
+
+def _files_panel(request: Request, deal_id: str):
+    return templates.TemplateResponse(request, "partials/files.html", workspace_context(store.load(deal_id)))
+
+
+@router.post("/deals/{deal_id}/files", response_class=HTMLResponse)
+async def upload(request: Request, deal_id: str, files: list[UploadFile] = File(...)):
+    store.load(deal_id)  # 404s via exception if the deal is unknown
+    dest_dir = store.upload_dir(deal_id)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    records = []
+    for up in files:
+        if not up.filename:
+            continue
+        name = _safe_name(up.filename)
+        dest = dest_dir / name
+        i = 1
+        while dest.exists():
+            dest = dest_dir / f"{Path(name).stem} ({i}){Path(name).suffix}"
+            i += 1
+        size = 0
+        with dest.open("wb") as fh:
+            while chunk := await up.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_BYTES:
+                    fh.close()
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, f"{up.filename} is larger than 200 MB")
+                fh.write(chunk)
+        kind = kind_of(name)
+        rec = FileRecord(name=dest.name, original_name=up.filename, kind=kind, size_bytes=size,
+                         role=_guess_role(up.filename, kind))
+        records.append(profile_file(dest, rec))
+
+    with store.edit(deal_id) as state:
+        state.files.extend(records)
+        for r in records:
+            store.log_event(state, RunEvent(kind="upload", message=r.original_name,
+                                            data={"kind": r.kind, "role": r.role}))
+    return _files_panel(request, deal_id)
+
+
+@router.post("/deals/{deal_id}/files/{name}/role", response_class=HTMLResponse)
+def set_role(request: Request, deal_id: str, name: str, role: str = Form(...)):
+    if role not in ROLES:
+        raise HTTPException(400, "bad role")
+    with store.edit(deal_id) as state:
+        f = next((f for f in state.files if f.name == name), None)
+        if f is None:
+            raise HTTPException(404)
+        f.role = role
+    return _files_panel(request, deal_id)
+
+
+@router.post("/deals/{deal_id}/files/{name}/sheets/{sheet:path}/class", response_class=HTMLResponse)
+def set_sheet_class(request: Request, deal_id: str, name: str, sheet: str, classification: str = Form(...)):
+    with store.edit(deal_id) as state:
+        f = next((f for f in state.files if f.name == name), None)
+        sh = next((s for s in (f.sheets if f else []) if s.name == sheet), None)
+        if sh is None:
+            raise HTTPException(404)
+        sh.classification, sh.classification_confidence = classification, "high"
+        sh.classification_overridden = True
+        store.log_event(state, RunEvent(kind="override", message=f"{f.original_name} › {sheet} = {classification}"))
+    return _files_panel(request, deal_id)
+
+
+@router.delete("/deals/{deal_id}/files/{name}", response_class=HTMLResponse)
+def remove(request: Request, deal_id: str, name: str):
+    with store.edit(deal_id) as state:
+        state.files = [f for f in state.files if f.name != name]
+    path = store.upload_dir(deal_id) / Path(name).name
+    if path.exists():
+        path.unlink()
+    return _files_panel(request, deal_id)
+
+
+def purge_uploads(deal_id: str) -> None:  # used by tests / future retention job
+    shutil.rmtree(store.upload_dir(deal_id), ignore_errors=True)

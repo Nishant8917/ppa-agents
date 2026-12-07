@@ -1,0 +1,12 @@
+<section class="panel" id="workbook-panel"
+  hx-get="/deals/{{ deal.id }}/panel/workbook" hx-trigger="agents-done from:body" hx-swap="outerHTML">
+  <div class="hd"><h2>Workbook</h2></div>
+  <div class="bd">
+    {% if state.output_workbook %}
+      <a class="btn primary" href="/deals/{{ deal.id }}/download">Download filled workbook</a>
+    {% else %}
+      <p class="empty">No workbook yet. Upload GT's FSA template (tag it “GT template”) and run the agents;
+      the filled copy appears here with yellow placeholders and comments for anything still pending.</p>
+    {% endif %}
+  </div>
+</section>

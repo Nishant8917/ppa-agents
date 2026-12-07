@@ -1,0 +1,7 @@
+#!/bin/sh
+# Data guard. Enable once per clone:  git config core.hooksPath .githooks
+ROOT="$(git rev-parse --show-toplevel)"
+if [ -x "$ROOT/.venv/bin/python" ]; then PY="$ROOT/.venv/bin/python"
+elif [ -f "$ROOT/.venv/Scripts/python.exe" ]; then PY="$ROOT/.venv/Scripts/python.exe"
+else PY="python3"; fi
+cd "$ROOT" && exec "$PY" -m ppa.tools.data_guard

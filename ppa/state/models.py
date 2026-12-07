@@ -1,0 +1,161 @@
+"""Deal state: the single contract between agents (CLAUDE.md section 5).
+
+Agents never call each other. Each reads the sections it depends on and returns updates to its
+own `writes` paths only. Sections not needed in Sprint 1 are kept as open dicts so later agents
+can be added without migrating saved state.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Generic, Literal, TypeVar
+
+from pydantic import BaseModel, Field
+
+T = TypeVar("T")
+
+Status = Literal["filled", "suggested", "pending", "needs_answer", "overridden"]
+Confidence = Literal["high", "medium", "low"]
+AgentRunStatus = Literal["not_run", "queued", "running", "done", "blocked", "error", "not_built"]
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class SourceRef(BaseModel):
+    file: str
+    sheet: str | None = None
+    cell: str | None = None
+    page: int | None = None
+    clause: str | None = None
+    quote: str | None = Field(default=None, max_length=200)
+
+
+class Val(BaseModel, Generic[T]):
+    value: T | None = None
+    unit: str | None = None
+    currency: str | None = None
+    period: str | None = None
+    sources: list[SourceRef] = []
+    confidence: Confidence = "medium"
+    status: Status = "pending"
+    set_by: str
+    reasoning: str | None = None
+
+
+class Question(BaseModel):
+    id: str
+    agent: str
+    field_path: str
+    text: str
+    blocking: bool = False
+    options: list[str] | None = None
+    answer: str | None = None
+    answered_by: str | None = None
+    created_at: str = Field(default_factory=now_iso)
+
+
+class DealMeta(BaseModel):
+    id: str
+    name: str
+    target: str = ""
+    acquirer: str = ""
+    standard: Literal["ASC805", "IFRS3", "INDAS103"] = "INDAS103"
+    currency: str = "INR"
+    base_unit: str = "INR_mn"
+    valuation_date: str | None = None
+    client: str = ""
+    created_at: str = Field(default_factory=now_iso)
+
+
+class SheetProfile(BaseModel):
+    name: str
+    hidden: bool = False
+    used_range: str | None = None
+    classification: str | None = None          # pnl | bs | cashflow | projections | ...
+    classification_confidence: Confidence | None = None
+    classification_overridden: bool = False
+    unit_hint: str | None = None
+    period_axis: Literal["columns", "rows"] | None = None
+    periods: list[str] = []
+
+
+class FileRecord(BaseModel):
+    name: str                                   # stored file name under the deal's upload folder
+    original_name: str
+    kind: Literal["excel", "csv", "pdf", "word", "other"]
+    size_bytes: int
+    uploaded_at: str = Field(default_factory=now_iso)
+    role: Literal["client_data", "template", "spa", "other"] = "client_data"
+    sheets: list[SheetProfile] = []
+    pages: int | None = None
+    profile_error: str | None = None
+
+
+class MappingDecision(BaseModel):
+    id: str
+    source: SourceRef
+    source_label: str
+    fsa_id: str | None                          # None = unmapped
+    method: Literal["client_memory", "synonym", "fuzzy", "llm", "user"]
+    confidence: Confidence
+    reasoning: str | None = None
+    status: Status = "suggested"
+
+
+class Financials(BaseModel):
+    # line-item id -> period label -> Val[float]
+    historicals: dict[str, dict[str, Val[float]]] = {}
+    projections: dict[str, dict[str, Val[float]]] = {}
+
+
+class ConsiderationItem(BaseModel):
+    type: Literal["cash_at_close", "deferred", "contingent_earnout", "equity_issued",
+                  "seller_note", "escrow_holdback", "other"]
+    description: str = ""
+    amount: Val[float]
+    timing: str | None = None
+    conditions: str | None = None
+    needs_fair_value: bool = False
+
+
+class Consideration(BaseModel):
+    price_mechanism: Literal["completion_accounts", "locked_box", "fixed"] | None = None
+    items: list[ConsiderationItem] = []
+    total_excl_contingent: Val[float] | None = None   # computed in Python, never by the model
+    terms: dict[str, Any] = {}
+
+
+class AgentState(BaseModel):
+    status: AgentRunStatus = "not_run"
+    last_run: str | None = None
+    notes: list[str] = []
+    error: str | None = None
+
+
+class RunEvent(BaseModel):
+    ts: str = Field(default_factory=now_iso)
+    kind: Literal["run_start", "run_end", "agent_start", "agent_end", "agent_blocked",
+                  "agent_error", "llm_call", "upload", "answer", "override", "info"]
+    agent: str | None = None
+    message: str = ""
+    data: dict[str, Any] = {}
+
+
+class DealState(BaseModel):
+    deal: DealMeta
+    files: list[FileRecord] = []
+    financials: Financials = Financials()
+    mapping_log: list[MappingDecision] = []
+    consideration: Consideration = Consideration()
+    identification: dict[str, Any] = {}
+    fair_value: dict[str, Any] = {}
+    comparables: dict[str, Any] = {}
+    wacc: dict[str, Any] = {}
+    dcf: dict[str, Any] = {}
+    intangibles: dict[str, Any] = {}
+    assembly: dict[str, Any] = {}
+    questions: list[Question] = []
+    agents: dict[str, AgentState] = {}
+    run_log: list[RunEvent] = []
+    output_workbook: str | None = None          # path relative to the deal's run folder

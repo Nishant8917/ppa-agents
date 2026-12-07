@@ -1,0 +1,46 @@
+"""Rule-based sheet classifier. The model fallback for low-confidence sheets is added in Step 4."""
+from __future__ import annotations
+
+import re
+
+SHEET_TYPES = ["pnl", "bs", "cashflow", "projections", "customer_list", "fixed_asset_register",
+               "notes", "other"]
+
+_NAME_RULES: list[tuple[str, str]] = [
+    (r"\b(p\s*&\s*l|pnl|p\s*and\s*l|profit|income\s*statement|is)\b", "pnl"),
+    (r"\b(bs|balance\s*sheet|b/s)\b", "bs"),
+    (r"\b(cash\s*flow|cfs|cf)\b", "cashflow"),
+    (r"\b(projection|forecast|budget|plan|bp|pfi)\b", "projections"),
+    (r"\b(customer|client)s?\b", "customer_list"),
+    (r"\b(far|fixed\s*asset|asset\s*register)\b", "fixed_asset_register"),
+    (r"\b(note|schedule)s?\b", "notes"),
+]
+
+_CONTENT_RULES: dict[str, list[str]] = {
+    "pnl": ["revenue from operations", "turnover", "net sales", "ebitda", "profit before tax",
+            "employee benefit", "finance cost", "depreciation"],
+    "bs": ["total assets", "trade receivables", "sundry debtors", "share capital", "reserves",
+           "borrowings", "equity and liabilities", "property, plant"],
+    "cashflow": ["cash flow from operating", "operating activities", "investing activities",
+                 "financing activities"],
+}
+
+
+def classify_sheet(name: str, first_col: list[str], texts: list[str]) -> tuple[str, str]:
+    """Return (classification, confidence)."""
+    lname = name.lower()
+    by_name = next((cls for pat, cls in _NAME_RULES if re.search(pat, lname)), None)
+
+    blob = " ".join(first_col + texts[:300]).lower()
+    scores = {cls: sum(1 for kw in kws if kw in blob) for cls, kws in _CONTENT_RULES.items()}
+    best, hits = max(scores.items(), key=lambda kv: kv[1])
+
+    if by_name and (by_name == best or hits == 0):
+        return by_name, "high" if hits else "medium"
+    if hits >= 3:
+        return best, "high" if not by_name else "medium"
+    if hits >= 1:
+        return best, "low"
+    if by_name:
+        return by_name, "low"
+    return "other", "low"

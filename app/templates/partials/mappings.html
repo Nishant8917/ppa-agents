@@ -1,0 +1,36 @@
+<section class="panel" id="mappings-panel"
+  hx-get="/deals/{{ deal.id }}/panel/mappings" hx-trigger="agents-done from:body" hx-swap="outerHTML">
+  <div class="hd"><h2>Mappings</h2>
+    <span class="muted small">client line → GT FSA line</span><span class="spacer"></span>
+    {% set low = state.mapping_log | selectattr("confidence", "equalto", "low") | list %}
+    {% if low %}<span class="pill low">{{ low | length }} low confidence</span>{% endif %}
+  </div>
+  <div class="bd">
+    {% if state.mapping_log %}
+    <table>
+      <thead><tr><th>Source line</th><th>Where</th><th>FSA line</th><th>How</th><th>Confidence</th></tr></thead>
+      <tbody>
+      {% for m in state.mapping_log %}
+        <tr>
+          <td>{{ m.source_label }}{% if m.reasoning %}<div class="muted small">{{ m.reasoning }}</div>{% endif %}</td>
+          <td class="mono">{{ m.source.file }}{% if m.source.sheet %} › {{ m.source.sheet }}{% endif %}{% if m.source.cell %} {{ m.source.cell }}{% endif %}</td>
+          <td>
+            <select name="fsa_id" hx-post="/deals/{{ deal.id }}/mappings/{{ m.id | q }}"
+                    hx-target="#mappings-panel" hx-swap="outerHTML">
+              <option value="" {% if not m.fsa_id %}selected{% endif %}>— unmapped —</option>
+              {% for li in line_items if not li.is_subtotal %}
+              <option value="{{ li.id }}" {% if m.fsa_id == li.id %}selected{% endif %}>{{ li.label }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td class="small">{{ m.method | replace("_", " ") }}</td>
+          <td><span class="pill {{ m.confidence }}">{{ m.confidence }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">No mappings yet. They appear here after the Data entry agent runs.</p>
+    {% endif %}
+  </div>
+</section>

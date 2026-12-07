@@ -1,0 +1,344 @@
+# Generic label variants -> canonical FSA line item id (config/fsa_line_items.yaml).
+# Indian Schedule III / old Indian GAAP and US GAAP wording. Matching is case-insensitive after
+# normalisation (punctuation, "&" vs "and", trailing notes/"(net)" stripped) in intake/mapper.py.
+# Client-specific wording does NOT go here; it goes in local/clients/<client>/mappings.yaml.
+
+synonyms:
+  # ------------------------------------------------------------ P&L
+  revenue_from_operations:
+    - revenue from operations
+    - revenue
+    - revenues
+    - turnover
+    - net sales
+    - sales
+    - net revenue
+    - sale of products
+    - sale of services
+    - income from operations
+    - operating revenue
+  other_operating_income:
+    - other operating income
+    - other operating revenue
+    - other operating revenues
+    - export incentives
+    - scrap sales
+  total_operating_revenue:
+    - total operating revenue
+    - total revenue from operations
+    - total operating income
+  cost_of_materials:
+    - cost of materials consumed
+    - cost of raw materials consumed
+    - raw materials consumed
+    - material cost
+    - cost of goods sold
+    - cogs
+    - cost of sales
+    - cost of revenue
+    - cost of revenues
+    - direct costs
+  purchase_of_stock_in_trade:
+    - purchases of stock-in-trade
+    - purchase of stock in trade
+    - purchase of traded goods
+    - purchases of traded goods
+  changes_in_inventories:
+    - changes in inventories
+    - changes in inventories of finished goods, work-in-progress and stock-in-trade
+    - increase/decrease in stock
+    - (increase)/decrease in inventories
+    - change in stock
+  employee_costs:
+    - employee benefits expense
+    - employee benefit expense
+    - employee benefit exp.
+    - employee costs
+    - employee cost
+    - salaries and wages
+    - salaries, wages and bonus
+    - staff costs
+    - personnel expenses
+    - payroll costs
+    - compensation and benefits
+    - manpower cost
+  other_expenses:
+    - other expenses
+    - other operating expenses
+    - administrative expenses
+    - administrative and other expenses
+    - selling and distribution expenses
+    - selling, general and administrative expenses
+    - sg&a
+    - general and administrative expenses
+    - operating and other expenses
+  total_operating_expenses:
+    - total operating expenses
+    - total operating costs
+    - total expenditure
+  ebitda:
+    - ebitda
+    - operating ebitda
+    - earnings before interest, tax, depreciation and amortisation
+    - earnings before interest, taxes, depreciation and amortization
+    - operating profit before depreciation
+    - pbdit
+  d_and_a:
+    - depreciation and amortisation expense
+    - depreciation and amortization expense
+    - depreciation and amortisation
+    - depreciation and amortization
+    - depreciation
+    - amortisation
+    - d&a
+  ebit:
+    - ebit
+    - operating profit
+    - operating income
+    - earnings before interest and tax
+    - profit from operations
+  other_income:
+    - other income
+    - non-operating income
+    - interest income
+    - other income, net
+  finance_costs:
+    - finance costs
+    - finance cost
+    - interest expense
+    - interest and finance charges
+    - interest cost
+    - borrowing costs
+    - financial charges
+  exceptional_items:
+    - exceptional items
+    - extraordinary items
+    - exceptional and extraordinary items
+    - non-recurring items
+  pbt:
+    - profit before tax
+    - profit/(loss) before tax
+    - pbt
+    - income before income taxes
+    - earnings before tax
+    - profit before taxation
+  current_tax:
+    - current tax
+    - current tax expense
+    - income tax expense
+    - provision for income taxes
+    - provision for taxation
+    - tax expense
+  deferred_tax_expense:
+    - deferred tax
+    - deferred tax expense
+    - deferred tax charge/(credit)
+    - deferred tax charge
+  pat:
+    - profit after tax
+    - profit/(loss) for the year
+    - profit for the year
+    - profit for the period
+    - pat
+    - net income
+    - net profit
+    - net profit after tax
+    - net earnings
+
+  # ------------------------------------------------------------ Balance sheet: assets
+  ppe:
+    - property, plant and equipment
+    - property plant and equipment
+    - tangible assets
+    - fixed assets
+    - net fixed assets
+    - net block
+    - pp&e
+    - property and equipment, net
+  cwip:
+    - capital work-in-progress
+    - capital work in progress
+    - cwip
+    - construction in progress
+  right_of_use_assets:
+    - right-of-use assets
+    - right of use assets
+    - rou assets
+    - operating lease right-of-use assets
+  intangible_assets:
+    - intangible assets
+    - other intangible assets
+    - intangible assets under development
+    - intangibles, net
+  goodwill_existing:
+    - goodwill
+    - goodwill on consolidation
+  non_current_investments:
+    - non-current investments
+    - non current investments
+    - long-term investments
+    - investments in subsidiaries
+  deferred_tax_assets:
+    - deferred tax assets (net)
+    - deferred tax assets
+    - deferred tax asset
+    - deferred income taxes
+  long_term_loans_and_advances:
+    - long-term loans and advances
+    - long term loans and advances
+    - loans (non-current)
+    - security deposits
+  other_non_current_assets:
+    - other non-current assets
+    - other non current assets
+    - other long-term assets
+    - other non-current financial assets
+  inventories:
+    - inventories
+    - inventory
+    - stock-in-trade
+    - stock
+    - stocks
+  trade_receivables:
+    - trade receivables
+    - sundry debtors
+    - debtors
+    - accounts receivable
+    - accounts receivable, net
+    - receivables
+    - trade debtors
+  cash_and_cash_equivalents:
+    - cash and cash equivalents
+    - cash and bank balances
+    - cash and bank
+    - cash & bank
+    - cash
+    - cash at bank and in hand
+  other_bank_balances:
+    - bank balances other than cash and cash equivalents
+    - other bank balances
+    - fixed deposits
+    - fixed deposit
+    - term deposits
+    - deposits with banks
+    - restricted cash
+  current_investments:
+    - current investments
+    - short-term investments
+    - marketable securities
+    - investments in mutual funds
+  short_term_loans_and_advances:
+    - short-term loans and advances
+    - short term loans and advances
+    - loans and advances
+    - loans (current)
+    - advances recoverable
+  other_current_assets:
+    - other current assets
+    - prepaid expenses
+    - prepaid expenses and other current assets
+    - other current financial assets
+    - unbilled revenue
+    - contract assets
+  total_non_current_assets:
+    - total non-current assets
+    - total non current assets
+  total_current_assets:
+    - total current assets
+  total_assets:
+    - total assets
+
+  # ------------------------------------------------------------ Balance sheet: equity and liabilities
+  share_capital:
+    - share capital
+    - equity share capital
+    - paid-up share capital
+    - common stock
+    - issued capital
+  reserves_and_surplus:
+    - reserves and surplus
+    - other equity
+    - retained earnings
+    - reserves
+    - additional paid-in capital
+    - accumulated deficit
+  total_equity:
+    - total equity
+    - shareholders' funds
+    - shareholders funds
+    - total shareholders' equity
+    - total stockholders' equity
+    - net worth
+  long_term_borrowings:
+    - long-term borrowings
+    - long term borrowings
+    - borrowings (non-current)
+    - long-term debt
+    - term loans
+    - secured loans
+    - unsecured loans
+  lease_liabilities_non_current:
+    - lease liabilities (non-current)
+    - non-current lease liabilities
+    - long-term lease liabilities
+    - operating lease liabilities, non-current
+  deferred_tax_liabilities:
+    - deferred tax liabilities (net)
+    - deferred tax liabilities
+    - deferred tax liability
+  long_term_provisions:
+    - long-term provisions
+    - long term provisions
+    - provisions (non-current)
+    - provision for gratuity
+    - provision for employee benefits
+  other_non_current_liabilities:
+    - other non-current liabilities
+    - other long-term liabilities
+    - other long term liabilities
+    - other non-current financial liabilities
+  short_term_borrowings:
+    - short-term borrowings
+    - short term borrowings
+    - borrowings (current)
+    - working capital loans
+    - cash credit
+    - bank overdraft
+    - current portion of long-term debt
+    - current maturities of long-term borrowings
+  lease_liabilities_current:
+    - lease liabilities (current)
+    - current lease liabilities
+    - operating lease liabilities, current
+  trade_payables:
+    - trade payables
+    - sundry creditors
+    - creditors
+    - accounts payable
+    - trade creditors
+    - payables
+  other_current_liabilities:
+    - other current liabilities
+    - accrued expenses
+    - accrued liabilities
+    - other current financial liabilities
+    - statutory dues payable
+    - advance from customers
+    - deferred revenue
+    - contract liabilities
+  short_term_provisions:
+    - short-term provisions
+    - short term provisions
+    - provisions (current)
+    - provisions
+    - provision for tax
+  total_non_current_liabilities:
+    - total non-current liabilities
+    - total non current liabilities
+  total_current_liabilities:
+    - total current liabilities
+  total_equity_and_liabilities:
+    - total equity and liabilities
+    - total liabilities and equity
+    - total liabilities and shareholders' equity
+    - total liabilities and stockholders' equity

@@ -1,0 +1,244 @@
+"""Runs agents over a deal's state (CLAUDE.md section 6).
+
+* run_all / run_agent / rerun_downstream. One run at a time per deal, in a background thread
+  (start_run) so the web UI stays responsive and polls the agent board.
+* Agents run in dependency order. An agent is `blocked` if an upstream agent is not done, its
+  precheck fails, or an upstream agent has unanswered blocking questions. Other branches continue.
+* Writes outside an agent's declared `writes` are rejected. Analyst overrides
+  (status == "overridden", mapping method == "user") are never overwritten by a re-run.
+* State is saved after every agent step, with a snapshot in the run folder.
+"""
+from __future__ import annotations
+
+import threading
+import traceback
+from datetime import datetime, timezone
+from typing import Any
+
+from pydantic import BaseModel
+
+from ppa.agents.base import Agent, AgentResult, RunContext
+from ppa.agents.registry import all_agents
+from ppa.orchestrator.graph import build_graph, downstream, readers_of, topo_order
+from ppa.state import store
+from ppa.state.models import AgentState, DealState, Question, RunEvent, now_iso
+
+
+class WriteViolation(Exception):
+    pass
+
+
+_active: dict[str, threading.Thread] = {}
+_active_lock = threading.Lock()
+
+
+# --------------------------------------------------------------------------- public API
+
+def is_running(deal_id: str) -> bool:
+    with _active_lock:
+        t = _active.get(deal_id)
+        return bool(t and t.is_alive())
+
+
+def start_run(deal_id: str, only: set[str] | None = None) -> bool:
+    """Start a background run. Returns False if a run is already in progress for this deal."""
+    with _active_lock:
+        t = _active.get(deal_id)
+        if t and t.is_alive():
+            return False
+        # Mark targets queued before the thread starts so the UI shows it on the very next render.
+        agents = all_agents()
+        with store.edit(deal_id) as state:
+            for a in agents:
+                if a.built and (only is None or a.name in only):
+                    state.agents.setdefault(a.name, AgentState()).status = "queued"
+        t = threading.Thread(target=_safe_run, args=(deal_id, only), daemon=True,
+                             name=f"ppa-run-{deal_id}")
+        _active[deal_id] = t
+        t.start()
+        return True
+
+
+def run_all(deal_id: str, agents: list[Agent] | None = None) -> DealState:
+    return _run(deal_id, None, agents or all_agents())
+
+
+def run_agent(deal_id: str, name: str, agents: list[Agent] | None = None) -> DealState:
+    return _run(deal_id, {name}, agents or all_agents())
+
+
+def rerun_downstream(deal_id: str, changed_paths: list[str],
+                     agents: list[Agent] | None = None) -> DealState:
+    agents = agents or all_agents()
+    targets = downstream(agents, readers_of(agents, changed_paths))
+    return _run(deal_id, targets, agents)
+
+
+# --------------------------------------------------------------------------- internals
+
+def _safe_run(deal_id: str, only: set[str] | None) -> None:
+    try:
+        _run(deal_id, only, all_agents())
+    except Exception:  # surfaced through the event log; never kill the server thread silently
+        state = store.load(deal_id)
+        store.log_event(state, RunEvent(kind="info", message="run crashed",
+                                        data={"traceback": traceback.format_exc()[-2000:]}))
+        store.save(state)
+
+
+def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
+    by_name = {a.name: a for a in agents}
+    order = [n for n in topo_order(agents) if only is None or n in only]
+    deps = build_graph(agents)
+    run_ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_dir = store.deal_dir(deal_id) / run_ts
+    ctx = RunContext(deal_id=deal_id, run_ts=run_ts, run_dir=run_dir,
+                     upload_dir=store.upload_dir(deal_id))
+
+    state = store.load(deal_id)
+    for n in order:
+        state.agents.setdefault(n, AgentState()).status = "queued" if by_name[n].built else "not_built"
+    store.log_event(state, RunEvent(kind="run_start", message=f"run {run_ts}",
+                                    data={"agents": order}))
+    store.save(state)
+
+    for name in order:
+        agent = by_name[name]
+        st = state.agents.setdefault(name, AgentState())
+        if not agent.built:
+            st.status = "not_built"
+            st.notes = [f"Planned for phase {agent.phase}."]
+            continue
+
+        reason = _blocked_reason(agent, state, deps)
+        if reason:
+            st.status, st.notes, st.last_run = "blocked", [reason], now_iso()
+            store.log_event(state, RunEvent(kind="agent_blocked", agent=name, message=reason))
+            store.save(state, snapshot_dir=run_dir)
+            continue
+
+        st.status, st.error = "running", None
+        store.log_event(state, RunEvent(kind="agent_start", agent=name))
+        store.save(state)
+        ctx.log = lambda msg, _n=name: store.log_event(state, RunEvent(kind="info", agent=_n, message=msg))
+        try:
+            result = agent.run(state.model_copy(deep=True), ctx)
+            answered_ids = {q.id for q in state.questions if q.answer}
+            _apply(state, agent, result)
+            open_blocking = [q for q in result.questions
+                             if q.blocking and not q.answer and q.id not in answered_ids]
+            st.status = "blocked" if open_blocking else "done"
+            st.notes = result.notes + (
+                [f"{len(open_blocking)} blocking question(s) need an answer."] if open_blocking else [])
+            store.log_event(state, RunEvent(kind="agent_end", agent=name,
+                                            message=st.status, data={"questions": len(result.questions)}))
+        except Exception as exc:
+            st.status, st.error = "error", f"{type(exc).__name__}: {exc}"
+            store.log_event(state, RunEvent(kind="agent_error", agent=name, message=st.error,
+                                            data={"traceback": traceback.format_exc()[-2000:]}))
+        st.last_run = now_iso()
+        store.save(state, snapshot_dir=run_dir)
+
+    store.log_event(state, RunEvent(kind="run_end", message=f"run {run_ts}"))
+    store.save(state, snapshot_dir=run_dir)
+    return state
+
+
+def _blocked_reason(agent: Agent, state: DealState, deps: dict[str, set[str]]) -> str | None:
+    for up in sorted(deps.get(agent.name, ())):
+        up_state = state.agents.get(up)
+        if up_state is None or up_state.status != "done":
+            status = up_state.status if up_state else "not_run"
+            return f"Waiting on upstream agent '{up}' ({status.replace('_', ' ')})."
+    pending = [q for q in state.questions
+               if q.blocking and not q.answer and (q.agent in deps.get(agent.name, ()))]
+    if pending:
+        return f"{len(pending)} unanswered blocking question(s) from upstream agents."
+    return agent.precheck(state)
+
+
+def _apply(state: DealState, agent: Agent, result: AgentResult) -> None:
+    for path in result.updates:
+        if not any(path == w or path.startswith(w + ".") for w in agent.writes):
+            raise WriteViolation(f"{agent.name} may not write '{path}' (allowed: {agent.writes})")
+    for path, value in result.updates.items():
+        _set_path(state, path, value)
+
+    # Questions: keep answered ones; replace this agent's unanswered ones with the new set.
+    answered = {q.id: q for q in state.questions if q.answer}
+    kept = [q for q in state.questions if q.agent != agent.name or q.answer]
+    for q in result.questions:
+        q.agent = agent.name
+        if q.id in answered:
+            continue
+        kept.append(q)
+    state.questions = kept
+
+
+def _set_path(state: DealState, path: str, value: Any) -> None:
+    parts = path.split(".")
+    obj: Any = state
+    for p in parts[:-1]:
+        nxt = obj.get(p) if isinstance(obj, dict) else getattr(obj, p)
+        if nxt is None:
+            nxt = {}
+            _assign(obj, p, nxt)
+        obj = nxt
+    last = parts[-1]
+    existing = obj.get(last) if isinstance(obj, dict) else getattr(obj, last, None)
+    _assign(obj, last, _merge_preserving_overrides(existing, value))
+
+
+def _assign(obj: Any, key: str, value: Any) -> None:
+    if isinstance(obj, dict):
+        obj[key] = value
+    else:
+        setattr(obj, key, value)
+
+
+def _is_locked(v: Any) -> bool:
+    if isinstance(v, BaseModel):
+        return getattr(v, "status", None) == "overridden" or getattr(v, "method", None) == "user"
+    if isinstance(v, dict):
+        return v.get("status") == "overridden" or v.get("method") == "user"
+    return False
+
+
+def _merge_preserving_overrides(existing: Any, new: Any) -> Any:
+    """Recursively merge, keeping any analyst-overridden leaf from `existing`."""
+    if _is_locked(existing):
+        return existing
+    if isinstance(existing, BaseModel) and isinstance(new, BaseModel) and type(existing) is type(new):
+        for field in type(new).model_fields:
+            setattr(new, field, _merge_preserving_overrides(getattr(existing, field), getattr(new, field)))
+        return new
+    if isinstance(existing, dict) and isinstance(new, dict):
+        out = dict(new)
+        for k, v in existing.items():
+            if k in out:
+                out[k] = _merge_preserving_overrides(v, out[k])
+            elif _is_locked(v):
+                out[k] = v
+        return out
+    if isinstance(existing, list) and isinstance(new, list):
+        locked = [x for x in existing if _is_locked(x)]
+        locked_ids = {getattr(x, "id", None) for x in locked} - {None}
+        return locked + [x for x in new if getattr(x, "id", None) not in locked_ids]
+    return new
+
+
+def targets_after_answer(agent_name: str, changed_paths: list[str],
+                         agents: list[Agent] | None = None) -> set[str]:
+    """An answer re-runs the asking agent, every agent reading the answered path, and downstream."""
+    agents = agents or all_agents()
+    return downstream(agents, {agent_name} | readers_of(agents, changed_paths))
+
+
+def answer_question(deal_id: str, question_id: str, answer: str, user: str = "analyst") -> list[str]:
+    """Record an answer. Returns the changed field paths so the caller can rerun downstream."""
+    with store.edit(deal_id) as state:
+        q = next(q for q in state.questions if q.id == question_id)
+        q.answer, q.answered_by = answer, f"user:{user}"
+        store.log_event(state, RunEvent(kind="answer", agent=q.agent, message=q.text[:120],
+                                        data={"question_id": q.id, "answer": answer}))
+        return [q.field_path]

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Deals</h1>
+<p class="sub">Each deal holds its uploads, agent runs, questions and output workbook.</p>
+
+<section class="panel">
+  <div class="hd"><h2>New deal</h2></div>
+  <div class="bd">
+    <form method="post" action="/deals">
+      <div class="form-grid">
+        <label class="field">Deal name *<input type="text" name="name" required placeholder="e.g. Project Alpha"></label>
+        <label class="field">Client (for mapping memory)<input type="text" name="client" placeholder="e.g. client-a"></label>
+        <label class="field">Target<input type="text" name="target"></label>
+        <label class="field">Acquirer<input type="text" name="acquirer"></label>
+        <label class="field">Accounting standard
+          <select name="standard">
+            <option value="INDAS103">Ind AS 103</option><option value="IFRS3">IFRS 3</option><option value="ASC805">ASC 805</option>
+          </select></label>
+        <label class="field">Currency<input type="text" name="currency" value="INR"></label>
+        <label class="field">Base unit
+          <select name="base_unit">
+            <option value="INR_mn">₹ million</option><option value="INR_crore">₹ crore</option>
+            <option value="INR_lakh">₹ lakh</option><option value="USD_mn">USD million</option>
+          </select></label>
+        <label class="field">Valuation date<input type="date" name="valuation_date"></label>
+      </div>
+      <p style="margin:14px 0 0"><button class="btn primary" type="submit">Create deal</button></p>
+    </form>
+  </div>
+</section>
+
+{% if deals %}
+<div class="cards">
+  {% for d in deals %}
+  <a class="card" href="/deals/{{ d.id }}">
+    <strong>{{ d.name }}</strong>
+    <div class="kv" style="margin-top:6px">
+      {% if d.target %}<span>Target: {{ d.target }}</span>{% endif %}
+      <span>{{ d.standard }}</span><span>{{ d.base_unit }}</span>
+      <span>Created {{ d.created_at[:10] }}</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty">No deals yet.</p>
+{% endif %}
+{% endblock %}

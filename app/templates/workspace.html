@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ deal.name }} · PPA Workbench{% endblock %}
+{% block crumb %}<span class="crumb">/ {{ deal.name }}</span>{% endblock %}
+{% block content %}
+<h1>{{ deal.name }}</h1>
+<div class="kv sub">
+  {% if deal.target %}<span>Target: {{ deal.target }}</span>{% endif %}
+  {% if deal.acquirer %}<span>Acquirer: {{ deal.acquirer }}</span>{% endif %}
+  <span>{{ deal.standard }}</span><span>Base unit: {{ deal.base_unit }}</span>
+  {% if deal.valuation_date %}<span>Valuation date: {{ deal.valuation_date }}</span>{% endif %}
+  <a href="/deals/{{ deal.id }}/log">Run log →</a>
+</div>
+
+{# Each partial's root element refreshes itself: agents polls while a run is live and fires
+   `agents-done` when it ends; the other panels listen for that event. #}
+<div class="grid">
+  <div>
+    {% include "partials/files.html" %}
+    {% include "partials/mappings.html" %}
+    {% include "partials/workbook.html" %}
+  </div>
+  <div>
+    {% include "partials/agents.html" %}
+    {% include "partials/questions.html" %}
+  </div>
+</div>
+{% endblock %}

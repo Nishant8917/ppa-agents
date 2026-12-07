@@ -1,0 +1,36 @@
+<section class="panel" id="questions-panel"
+  hx-get="/deals/{{ deal.id }}/panel/questions" hx-trigger="agents-done from:body" hx-swap="outerHTML">
+  <div class="hd"><h2>Questions</h2>
+    <span class="muted small">{{ open_questions | length }} open · {{ answered_questions | length }} answered</span></div>
+  <div class="bd">
+    {% for q in open_questions %}
+    <div class="q {% if q.blocking %}blocking{% endif %}">
+      <div>
+        {% if q.blocking %}<span class="pill blocking">Blocking</span>{% endif %}
+        <span class="pill">{{ q.agent }}</span>
+      </div>
+      <div style="margin-top:6px">{{ q.text }}</div>
+      <form hx-post="/deals/{{ deal.id }}/questions/{{ q.id | q }}/answer"
+            hx-target="#questions-panel" hx-swap="outerHTML">
+        {% if q.options %}
+          <select name="answer">{% for o in q.options %}<option>{{ o }}</option>{% endfor %}</select>
+        {% else %}
+          <input type="text" name="answer" placeholder="Your answer" required>
+        {% endif %}
+        <button class="btn small primary" type="submit">Answer &amp; re-run</button>
+      </form>
+    </div>
+    {% else %}
+    <p class="empty">No open questions.</p>
+    {% endfor %}
+    {% if answered_questions %}
+    <details><summary class="muted small">Answered ({{ answered_questions | length }})</summary>
+      <table class="small">
+        {% for q in answered_questions %}
+        <tr><td>{{ q.text }}</td><td><strong>{{ q.answer }}</strong></td></tr>
+        {% endfor %}
+      </table>
+    </details>
+    {% endif %}
+  </div>
+</section>

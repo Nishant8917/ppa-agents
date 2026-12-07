@@ -1,0 +1,2 @@
+# Optional, GT Windows laptop only: drives installed desktop Excel for recalculation.
+xlwings==0.33.5

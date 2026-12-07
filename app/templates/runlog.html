@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Run log · {{ deal.name }}{% endblock %}
+{% block crumb %}<span class="crumb">/ <a href="/deals/{{ deal.id }}">{{ deal.name }}</a> / run log</span>{% endblock %}
+{% block content %}
+<h1>Run log</h1>
+<p class="sub">Newest first. Model calls show tokens, latency and cost once the model connector is wired in.</p>
+
+<section class="panel">
+  <div class="hd"><h2>Model calls</h2><span class="muted small">{{ llm_calls | length }}</span></div>
+  <div class="bd">
+    {% if llm_calls %}
+    <table class="small">
+      <thead><tr><th>Time</th><th>Agent</th><th>Purpose</th><th>Model</th><th>Tokens in/out</th><th>ms</th><th>Cost $</th></tr></thead>
+      {% for e in llm_calls %}
+      <tr><td class="mono">{{ e.ts[11:19] }}</td><td>{{ e.agent }}</td><td>{{ e.message }}</td>
+          <td>{{ e.data.model }}</td><td>{{ e.data.input_tokens }}/{{ e.data.output_tokens }}</td>
+          <td>{{ e.data.duration_ms }}</td><td>{{ e.data.cost_usd }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="empty">No model calls yet.</p>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="hd"><h2>Events</h2></div>
+  <div class="bd">
+    <table class="small">
+      <thead><tr><th>Time (UTC)</th><th>Kind</th><th>Agent</th><th>Message</th></tr></thead>
+      {% for e in events %}
+      <tr><td class="mono">{{ e.ts[:19] | replace("T", " ") }}</td><td><span class="pill">{{ e.kind }}</span></td>
+          <td>{{ e.agent or "" }}</td><td>{{ e.message }}</td></tr>
+      {% else %}<tr><td colspan="4" class="empty">No events yet.</td></tr>{% endfor %}
+    </table>
+  </div>
+</section>
+{% endblock %}

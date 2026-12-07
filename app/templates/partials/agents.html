@@ -1,0 +1,41 @@
+<section class="panel" id="agents-panel"
+  hx-get="/deals/{{ deal.id }}/panel/agents{% if running %}?polling=1{% endif %}"
+  hx-trigger="{% if running %}every 1500ms, {% endif %}agents-changed from:body"
+  hx-swap="outerHTML">
+  <div class="hd">
+    <h2>Agents</h2>
+    {% if running %}<span class="pill running">Running <span class="spin on"></span></span>{% endif %}
+    <span class="spacer"></span>
+    <form hx-post="/deals/{{ deal.id }}/run" hx-target="#agents-panel" hx-swap="outerHTML">
+      <button class="btn primary small" type="submit" {% if running %}disabled{% endif %}>Run all</button>
+    </form>
+  </div>
+  <div class="bd">
+    <ol class="agents">
+      {% for a in board %}
+      <li class="{{ a.status }}">
+        <span class="step">{{ loop.index }}</span>
+        <div>
+          <strong>{{ a.title }}</strong>
+          <span class="pill {{ a.status }}">{{ STATUS_LABEL[a.status] }}</span>
+          {% if not a.built %}<span class="muted small">phase {{ a.phase }}</span>{% endif %}
+          {% if a.open_questions %}<span class="pill low">{{ a.open_questions }} question{{ 's' if a.open_questions != 1 }}</span>{% endif %}
+          <div class="muted small">{{ a.description }}</div>
+          {% if a.needs %}<div class="muted small">Needs: {{ a.needs | join(", ") }}</div>{% endif %}
+          {% if a.notes %}<ul class="notes">{% for n in a.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+          {% if a.error %}<div class="err">{{ a.error }}</div>{% endif %}
+          {% if a.last_run %}<div class="muted small">Last run {{ a.last_run[:19] | replace("T", " ") }} UTC</div>{% endif %}
+        </div>
+        <div>
+          {% if a.built %}
+          <form hx-post="/deals/{{ deal.id }}/run" hx-target="#agents-panel" hx-swap="outerHTML">
+            <input type="hidden" name="agent" value="{{ a.name }}">
+            <button class="btn small" type="submit" {% if running %}disabled{% endif %}>Run</button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+</section>

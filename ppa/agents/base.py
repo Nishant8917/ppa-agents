@@ -31,6 +31,7 @@ class RunContext:
     upload_dir: Path                   # data/uploads/<deal>/
     log: Callable[[str], None] = lambda msg: None
     options: dict[str, Any] = field(default_factory=dict)
+    llm: Any = None                    # ppa.llm.provider.LLMClient, created lazily by the runner
 
     def llm_dir(self, agent: str, call_id: str) -> Path:
         """Clean per-call working folder for an isolated model call (never repo root or home)."""

@@ -96,6 +96,8 @@ def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
                      upload_dir=store.upload_dir(deal_id))
 
     state = store.load(deal_id)
+    ctx.llm = LazyLLM(lambda rec: store.log_event(state, RunEvent(
+        kind="llm_call", agent=rec.get("agent"), message=rec.get("purpose", ""), data=rec)))
     for n in order:
         state.agents.setdefault(n, AgentState()).status = "queued" if by_name[n].built else "not_built"
     store.log_event(state, RunEvent(kind="run_start", message=f"run {run_ts}",
@@ -142,6 +144,19 @@ def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
     store.log_event(state, RunEvent(kind="run_end", message=f"run {run_ts}"))
     store.save(state, snapshot_dir=run_dir)
     return state
+
+
+class LazyLLM:
+    """Creates the model client on first use, so runs that need no model never require one."""
+
+    def __init__(self, on_call):
+        self._on_call, self._client = on_call, None
+
+    def complete(self, req):
+        if self._client is None:
+            from ppa.llm.provider import get_client
+            self._client = get_client(on_call=self._on_call)
+        return self._client.complete(req)
 
 
 def _blocked_reason(agent: Agent, state: DealState, deps: dict[str, set[str]]) -> str | None:

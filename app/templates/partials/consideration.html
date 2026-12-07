@@ -1,8 +1,8 @@
 {% set con = state.consideration %}
 <section class="panel" id="consideration-panel"
   hx-get="/deals/{{ deal.id }}/panel/consideration" hx-trigger="agents-done from:body" hx-swap="outerHTML">
-  <div class="hd"><h2>Consideration (from the SPA)</h2>
-    {% if con.source_file %}<span class="muted small">{{ con.source_file }}</span>{% endif %}</div>
+  <div class="hd"><h2>Consideration</h2>
+    {% if con.source_files %}<span class="muted small">from {{ con.source_files | join(", ") }}</span>{% elif con.source_file %}<span class="muted small">from {{ con.source_file }}</span>{% endif %}</div>
   <div class="bd">
   {% if con.items or con.parties %}
     <div class="kv" style="margin-bottom:10px">
@@ -23,7 +23,7 @@
         <tr class="{% if it.type == 'escrow_holdback' %}muted{% endif %}">
           <td><strong>{{ it.type | replace("_", " ") | capitalize }}</strong>
             <div class="small">{{ it.description }}</div>
-            {% if it.timing %}<div class="small muted">When: {{ it.timing }}</div>{% endif %}
+            {% if it.timing %}<div class="small muted">When: {{ it.timing }}{% if it.due_date and it.due_date.value %} ({{ it.due_date.value }}){% endif %}</div>{% endif %}
             {% if it.conditions %}<div class="small muted">Conditions: {{ it.conditions }}</div>{% endif %}
             {% if it.needs_fair_value %}<span class="pill blocking">fair value needed</span>{% endif %}
             {% if it.type == 'escrow_holdback' %}<span class="pill">inside cash, not added</span>{% endif %}

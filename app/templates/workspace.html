@@ -2,28 +2,72 @@
 {% block title %}{{ deal.name }} · PPA Workbench{% endblock %}
 {% block crumb %}<span class="crumb">/ {{ deal.name }}</span>{% endblock %}
 {% block content %}
-<h1>{{ deal.name }}</h1>
-<div class="kv sub">
-  {% if deal.target %}<span>Target: {{ deal.target }}</span>{% endif %}
-  {% if deal.acquirer %}<span>Acquirer: {{ deal.acquirer }}</span>{% endif %}
-  <span>{{ deal.standard }}</span><span>Base unit: {{ base_label }}</span>
-  {% if deal.valuation_date %}<span>Valuation date: {{ deal.valuation_date }}</span>{% endif %}
-  <a href="/deals/{{ deal.id }}/log">Run log →</a>
-</div>
+<section class="hero">
+  <div class="row">
+    <div style="flex:1;min-width:280px">
+      <div class="eyebrow">Deal workspace</div>
+      <h1>{{ deal.name }}</h1>
+      <div class="facts">
+        {% if deal.target %}<span class="fact"><b>Target</b>{{ deal.target }}</span>{% endif %}
+        {% if deal.acquirer %}<span class="fact"><b>Acquirer</b>{{ deal.acquirer }}</span>{% endif %}
+        <span class="fact"><b>Standard</b>{{ deal.standard }}</span>
+        <span class="fact"><b>Unit</b>{{ base_label }}</span>
+        <span class="fact"><b>Valuation date</b>{{ deal.valuation_date or "not set" }}</span>
+      </div>
+    </div>
+    <div class="actions">
+      <form hx-post="/deals/{{ deal.id }}/run" hx-target="#agents-panel" hx-swap="outerHTML">
+        <button class="btn on-dark" type="submit" {% if running %}disabled{% endif %}>▶ Run all agents</button>
+      </form>
+      {% if state.output_workbook %}<a class="btn ghost-dark" href="/deals/{{ deal.id }}/download">Download workbook</a>{% endif %}
+      <a class="btn ghost-dark" href="/deals/{{ deal.id }}/log">Run log</a>
+    </div>
+  </div>
+</section>
+
+{% include "partials/summary.html" %}
+{% include "partials/agents.html" %}
 
 {# Each partial's root element refreshes itself: agents polls while a run is live and fires
-   `agents-done` when it ends; the other panels listen for that event. #}
-<div class="grid">
+   `agents-done` when it ends; the other panels listen for that event. Tabs only hide/show panes,
+   so every panel stays in the page and keeps refreshing. #}
+<div class="layout">
   <div>
-    {% include "partials/files.html" %}
-    {% include "partials/fsa.html" %}
-    {% include "partials/consideration.html" %}
-    {% include "partials/mappings.html" %}
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="files">1 · Files<span class="count">{{ state.files | length }}</span></button>
+      <button role="tab" data-tab="fsa">2 · Financial statements{% if summary.checks_fail %}<span class="count" style="background:var(--bad-bg);color:var(--bad)">{{ summary.checks_fail }}</span>{% endif %}</button>
+      <button role="tab" data-tab="mappings">3 · Line mapping{% if summary.mapped_n %}<span class="count">{{ summary.mapped_n }}</span>{% endif %}</button>
+      <button role="tab" data-tab="consideration">4 · Consideration</button>
+    </div>
+    <div class="tab-pane" data-pane="files">{% include "partials/files.html" %}</div>
+    <div class="tab-pane" data-pane="fsa">{% include "partials/fsa.html" %}</div>
+    <div class="tab-pane" data-pane="consideration">{% include "partials/consideration.html" %}</div>
+    <div class="tab-pane" data-pane="mappings">{% include "partials/mappings.html" %}</div>
   </div>
-  <div>
-    {% include "partials/agents.html" %}
+  <aside class="rail">
     {% include "partials/questions.html" %}
     {% include "partials/workbook.html" %}
-  </div>
+  </aside>
 </div>
+
+<script>
+  (function () {
+    const tabs = [...document.querySelectorAll(".tabs [data-tab]")];
+    const panes = [...document.querySelectorAll(".tab-pane")];
+    const fallback = {{ ("fsa" if fsa and fsa.grids else "files") | tojson }};
+    function show(name) {
+      if (!tabs.some(t => t.dataset.tab === name)) name = fallback;
+      tabs.forEach(t => t.setAttribute("aria-selected", t.dataset.tab === name));
+      panes.forEach(p => p.hidden = p.dataset.pane !== name);
+    }
+    tabs.forEach(t => t.addEventListener("click", () => { history.replaceState(null, "", "#" + t.dataset.tab); show(t.dataset.tab); }));
+    show(location.hash.slice(1));
+    // links like href="#tab:fsa" anywhere on the page switch tabs
+    document.addEventListener("click", e => {
+      const a = e.target.closest("a[href^='#tab:']");
+      if (a) { e.preventDefault(); const n = a.getAttribute("href").slice(5); history.replaceState(null, "", "#" + n); show(n);
+               document.querySelector(".tabs").scrollIntoView({behavior: "smooth", block: "start"}); }
+    });
+  })();
+</script>
 {% endblock %}

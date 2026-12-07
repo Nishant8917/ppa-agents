@@ -3,17 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}PPA Workbench{% endblock %}</title>
-  <link rel="stylesheet" href="/static/app.css">
-  <script src="/static/htmx.min.js"></script>
+  <title>{% block title %}PPA Workbench · Valuations{% endblock %}</title>
+  <link rel="stylesheet" href="{{ asset('app.css') }}">
+  <script src="{{ asset('htmx.min.js') }}"></script>
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="/">PPA Workbench</a>
+    <a class="brand" href="/"><span class="mark" aria-hidden="true">P</span>
+      <span>PPA Workbench<small>Valuations · Purchase Price Allocation</small></span></a>
     {% block crumb %}{% endblock %}
     <span class="spacer"></span>
-    <span class="muted small">Local · data stays on this machine</span>
+    <a class="navlink" href="/">All deals</a>
+    <span class="secure" title="Files and results stay in the data folder on this machine">Local · data stays on this machine</span>
   </header>
   <main>{% block content %}{% endblock %}</main>
+  <footer class="foot">Every number traces to a formula or a cited source. Agents suggest; analysts decide.</footer>
 </body>
 </html>

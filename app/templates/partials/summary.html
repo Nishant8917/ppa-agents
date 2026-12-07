@@ -1,0 +1,36 @@
+{% set s = summary %}
+<div id="summary-panel"
+  hx-get="/deals/{{ deal.id }}/panel/summary{% if running %}?polling=1{% endif %}"
+  hx-trigger="{% if running %}every 2000ms, {% endif %}agents-done from:body, agents-changed from:body, run-started from:body, files-changed from:body"
+  hx-swap="outerHTML">
+  <div class="kpis">
+    <a class="kpi" href="#tab:files">
+      <div class="label">Files uploaded</div>
+      <div class="value">{{ s.files }}</div>
+      <div class="note">{{ "Click to see how each was read" if s.files else "Upload the client's files to start" }}</div>
+    </a>
+    <a class="kpi {% if s.checks_pass or s.checks_fail %}{{ 'bad' if s.checks_fail else 'ok' }}{% endif %}" href="#tab:fsa">
+      <div class="label">Financial statements</div>
+      {% if s.mapped_n %}
+      <div class="value">{{ s.mapped_pct }}<small>% mapped</small></div>
+      <div class="note">{% if s.checks_fail %}{{ s.checks_fail }} of {{ s.checks_pass + s.checks_fail }} checks need a look{% else %}All {{ s.checks_pass }} checks pass{% endif %}</div>
+      {% else %}
+      <div class="value">—</div><div class="note">Filled by the Data Entry agent</div>
+      {% endif %}
+    </a>
+    <a class="kpi" href="#tab:consideration">
+      <div class="label">Consideration</div>
+      {% if s.price is not none %}
+      <div class="value">{{ s.price | num }}<small> {{ base_label }}</small></div>
+      <div class="note">{% if s.earnout %}Plus an earn-out of up to {{ s.earnout | num }} (value still needed){% else %}Excluding contingent payments{% endif %}</div>
+      {% else %}
+      <div class="value">—</div><div class="note">Filled by the SPA Reader agent</div>
+      {% endif %}
+    </a>
+    <a class="kpi {% if s.blocking_q %}bad{% elif s.open_q %}warn{% elif s.agents_done %}ok{% endif %}" href="#questions-panel">
+      <div class="label">Questions for you</div>
+      <div class="value">{{ s.open_q }}</div>
+      <div class="note">{% if s.blocking_q %}{{ s.blocking_q }} must be answered before continuing{% elif s.open_q %}None are blocking{% else %}Nothing waiting on you{% endif %}</div>
+    </a>
+  </div>
+</div>

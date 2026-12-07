@@ -17,18 +17,23 @@ def test_registry_graph_matches_spec():
     deps = build_graph(all_agents())
     assert deps["data_entry"] == set() and deps["spa_reader"] == set()
     assert {"data_entry", "spa_reader"} <= deps["identification"]
-    assert deps["wacc"] == {"comparables"}
-    assert {"wacc", "data_entry"} <= deps["dcf"]
-    assert {"identification", "wacc", "dcf"} <= deps["mpeem"]
-    assert {"fair_value", "mpeem", "rfr", "dcf", "spa_reader"} <= deps["assembly"]
+    assert deps["comparables"] == set()
+    assert "comparables" in deps["wacc"]
+    assert {"spa_reader", "wacc"} <= deps["consideration_fv"]
+    assert {"wacc", "data_entry", "consideration_fv"} <= deps["dcf"]
+    assert {"identification", "wacc", "dcf", "rfr"} <= deps["mpeem"]      # brand royalty is a CAC in CR
+    assert "mpeem" not in deps["rfr"]
+    assert {"fair_value", "mpeem", "rfr", "dcf", "spa_reader", "consideration_fv"} <= deps["assembly"]
     order = topo_order(all_agents())
-    assert order.index("comparables") < order.index("wacc") < order.index("dcf") < order.index("mpeem")
+    assert order.index("comparables") < order.index("wacc") < order.index("consideration_fv") \
+        < order.index("dcf") < order.index("rfr") < order.index("mpeem")
     assert order[-1] == "assembly"
 
 
 def test_downstream_of_data_entry():
     d = downstream(all_agents(), {"data_entry"})
-    assert {"data_entry", "identification", "fair_value", "dcf", "mpeem", "rfr", "assembly"} == d
+    assert {"data_entry", "identification", "wacc", "fair_value", "consideration_fv", "dcf", "mpeem", "rfr",
+            "assembly"} == d
 
 
 def test_planned_agents_blocked_and_precheck():
@@ -86,3 +91,44 @@ def test_state_snapshots_per_run():
     runs = [p for p in store.deal_dir("t-deal").iterdir() if p.is_dir()]
     assert runs and (runs[0] / "state.json").exists()
     assert (store.deal_dir("t-deal") / "events.jsonl").read_text().count("run_start") == 1
+
+
+class _Producer(Agent):
+    name, title, reads, writes = "prod", "Producer", [], ["wacc"]
+
+    def run(self, state, ctx):
+        return AgentResult(updates={"wacc": {"result": 0.14}})
+
+
+class _Failing(Agent):
+    name, title, reads, writes = "opt", "Optional", [], ["fair_value"]
+
+    def precheck(self, state):
+        return "nothing uploaded"
+
+    def run(self, state, ctx):  # pragma: no cover
+        raise AssertionError
+
+
+class _Consumer(Agent):
+    name, title, reads, writes = "cons", "Consumer", ["wacc", "fair_value"], ["dcf"]
+    required = ["wacc"]
+
+    def run(self, state, ctx):
+        return AgentResult(updates={"dcf": {"saw_fv": bool(state.fair_value)}})
+
+
+def test_optional_upstream_does_not_block_required_does():
+    _deal()
+    state = runner.run_all("t-deal", agents=[_Producer(), _Failing(), _Consumer()])
+    assert state.agents["opt"].status == "blocked"
+    assert state.agents["cons"].status == "done"            # optional input missing: runs anyway
+    assert state.dcf == {"saw_fv": False}
+
+    class _NoProducer(_Producer):
+        def run(self, state, ctx):
+            return AgentResult(updates={})
+    store.save(store.create_deal(DealMeta(id="t-deal2", name="T2")))
+    state = runner.run_all("t-deal2", agents=[_NoProducer(), _Failing(), _Consumer()])
+    assert state.agents["cons"].status == "blocked"         # required input empty
+    assert "Needs wacc from Producer" in state.agents["cons"].notes[0]

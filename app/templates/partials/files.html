@@ -7,8 +7,9 @@
         <input type="file" name="files" multiple hidden
                accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx"
                onchange="this.form.requestSubmit()">
-        Drop client files here, or <a>browse</a> — Excel, CSV, PDF, Word
-        <span class="spin"></span>
+        <span class="big">Drop files here, or click to browse <span class="spin"></span></span>
+        Excel, CSV, PDF or Word · financials, business plan, SPA, funds flow, peer exports.
+        Each file is tagged automatically; change the tag if it is wrong.
       </label>
     </form>
     <script>
@@ -24,14 +25,14 @@
     {% for f in state.files %}
     <div class="file">
       <div class="row">
+        <span class="ext {{ f.kind }}">{{ f.original_name.rsplit('.', 1)[-1] if '.' in f.original_name else f.kind }}</span>
         <span class="name">{{ f.original_name }}</span>
-        <span class="pill">{{ f.kind }}</span>
         <span class="muted small">{{ (f.size_bytes / 1024) | round(0) | int }} KB</span>
         {% if f.pages %}<span class="muted small">{{ f.pages }} pages</span>{% endif %}
         <span class="spacer" style="flex:1"></span>
         <select name="role" hx-post="/deals/{{ deal.id }}/files/{{ f.name | q }}/role"
                 hx-target="#files-panel" hx-swap="outerHTML" title="What this file is">
-          {% for r, label in [("client_data","Client data"),("spa","SPA"),("template","GT template"),("other","Other")] %}
+          {% for r, label in [("client_data","Client data"),("spa","SPA"),("deal_doc","Deal document (funds flow / closing statement)"),("market_data","Market data (peers, Rf, ERP)"),("template","GT template"),("other","Other")] %}
           <option value="{{ r }}" {% if f.role == r %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
@@ -40,6 +41,8 @@
       </div>
       {% if f.profile_error %}<div class="row err small">Could not profile: {{ f.profile_error }}</div>{% endif %}
       {% if f.sheets %}
+      <details {% if state.files | length <= 3 %}open{% endif %}>
+      <summary class="small" style="padding:6px 12px;cursor:pointer;color:var(--gt-purple)">{{ f.sheets | length }} sheet{{ 's' if f.sheets | length != 1 }} · how each was read</summary>
       <table>
         <thead><tr><th>Sheet</th><th>Detected as</th><th>Unit hint</th><th>Periods seen</th></tr></thead>
         <tbody>
@@ -63,6 +66,7 @@
         {% endfor %}
         </tbody>
       </table>
+      </details>
       {% endif %}
     </div>
     {% else %}

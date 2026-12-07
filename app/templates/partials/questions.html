@@ -1,27 +1,28 @@
 <section class="panel" id="questions-panel"
   hx-get="/deals/{{ deal.id }}/panel/questions" hx-trigger="agents-done from:body" hx-swap="outerHTML">
-  <div class="hd"><h2>Questions</h2>
+  <div class="hd"><h2>Questions</h2>{% if open_questions | selectattr("blocking") | list %}<span class="pill blocking">{{ open_questions | selectattr("blocking") | list | length }} blocking</span>{% endif %}
     <span class="muted small">{{ open_questions | length }} open · {{ answered_questions | length }} answered</span></div>
+  <p class="muted small" style="margin:10px 18px 0">Each answer is saved and the agent re-runs with it.</p>
   <div class="bd">
-    {% for q in open_questions %}
+    {% for agent, qs in open_questions | groupby("agent") %}
+    <div class="q-group">From {{ agent_titles.get(agent, agent) }}</div>
+    {% for q in qs | sort(attribute="blocking", reverse=True) %}
     <div class="q {% if q.blocking %}blocking{% endif %}">
-      <div>
-        {% if q.blocking %}<span class="pill blocking">Blocking</span>{% endif %}
-        <span class="pill">{{ q.agent }}</span>
-      </div>
-      <div style="margin-top:6px">{{ q.text }}</div>
+      {% if q.blocking %}<div class="meta"><span class="pill blocking">Must answer</span></div>{% endif %}
+      <div class="text">{{ q.text }}</div>
       <form hx-post="/deals/{{ deal.id }}/questions/{{ q.id | q }}/answer"
             hx-target="#questions-panel" hx-swap="outerHTML">
         {% if q.options %}
           <select name="answer">{% for o in q.options %}<option>{{ o }}</option>{% endfor %}</select>
         {% else %}
-          <input type="text" name="answer" placeholder="Your answer" required>
+          <input type="text" name="answer" placeholder="Type your answer" required>
         {% endif %}
-        <button class="btn small primary" type="submit">Answer &amp; re-run</button>
+        <button class="btn small primary" type="submit">Answer</button>
       </form>
     </div>
+    {% endfor %}
     {% else %}
-    <p class="empty">No open questions.</p>
+    <p class="empty">Nothing waiting on you. Questions appear here when an agent is unsure.</p>
     {% endfor %}
     {% if answered_questions %}
     <details><summary class="muted small">Answered ({{ answered_questions | length }})</summary>

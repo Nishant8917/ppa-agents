@@ -1,24 +1,66 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Deals</h1>
-<p class="sub">Each deal holds its uploads, agent runs, questions and output workbook.</p>
-
-<section class="panel">
-  <div class="hd"><h2>Try it with synthetic data</h2><span class="muted small">fictional company, no client data</span></div>
-  <div class="bd demo">
-    <form method="post" action="/demo"><input type="hidden" name="kind" value="minimal">
-      <button class="btn" type="submit">Demo 1 · one messy workbook</button></form>
-    <span class="muted small">P&amp;L in ₹ lakh, balance sheet in ₹ with years down the rows, odd labels, a hidden sheet and a planted error.</span>
+<section class="hero">
+  <div class="row">
+    <div style="flex:1;min-width:280px">
+      <div class="eyebrow">Valuations · PPA automation</div>
+      <h1>Purchase price allocation, from client files to GT's workbook</h1>
+      <p>Upload whatever the client sent. Specialist agents read it, map it to GT's FSA, extract the deal terms
+         and fill the template, citing a source for every number and asking you when they are unsure.</p>
+    </div>
+    <div class="actions">
+      <a class="btn on-dark" href="#new-deal">+ New deal</a>
+    </div>
   </div>
-  <div class="bd demo" style="border-top:1px solid var(--line)">
-    <form method="post" action="/demo"><input type="hidden" name="kind" value="full">
-      <button class="btn primary" type="submit">Demo 2 · full client pack + SPA</button></form>
-    <span class="muted small">Audited accounts (Excel + PDF), 7-year plan in ₹ crore, customer list, asset register and the SPA.</span>
+  <div class="steps">
+    <div><b>1 · Upload</b>Financials, plan, SPA, deal documents, any format</div>
+    <div><b>2 · Agents run</b>Data entry, SPA reader and more, in dependency order</div>
+    <div><b>3 · Review</b>Answer questions, fix mappings, check reconciliations</div>
+    <div><b>4 · Download</b>GT workbook with sources on every input</div>
   </div>
 </section>
 
-<section class="panel">
-  <div class="hd"><h2>New deal</h2></div>
+<div class="section-title"><h2>Try it with synthetic data</h2><span class="pill brand">Fictional company · no client data</span></div>
+<div class="demo-grid">
+  <div class="demo-card">
+    <span class="pill tag">Demo 1</span>
+    <h2>One messy workbook</h2>
+    <p>P&amp;L in ₹ lakh, balance sheet in ₹ with years down the rows, odd labels, a hidden sheet and a planted subtotal error.</p>
+    <form method="post" action="/demo"><input type="hidden" name="kind" value="minimal">
+      <button class="btn" type="submit">Open demo 1</button></form>
+  </div>
+  <div class="demo-card">
+    <span class="pill brand tag">Demo 2 · recommended</span>
+    <h2>Full client pack + SPA</h2>
+    <p>Audited accounts (Excel + PDF), a 7-year plan in ₹ crore, customer list, asset register and the share purchase agreement.</p>
+    <form method="post" action="/demo"><input type="hidden" name="kind" value="full">
+      <button class="btn primary" type="submit">Open demo 2</button></form>
+  </div>
+</div>
+
+<div class="section-title"><h2>Deals</h2>{% if deals %}<span class="pill">{{ deals | length }}</span>{% endif %}</div>
+{% if deals %}
+<div class="cards">
+  {% for d in deals %}
+  <a class="card" href="/deals/{{ d.id }}">
+    <strong>{{ d.name }}</strong>
+    <div class="kv" style="margin-top:8px">
+      {% if d.target %}<span>Target: {{ d.target }}</span>{% endif %}
+      {% if d.acquirer %}<span>Acquirer: {{ d.acquirer }}</span>{% endif %}
+    </div>
+    <div class="kv" style="margin-top:8px">
+      <span class="pill brand">{{ d.standard }}</span><span class="pill">{{ d.base_unit | replace("_", " ") }}</span>
+      <span>Created {{ d.created_at[:10] }}</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty">No deals yet. Open a demo above, or create a deal below.</p>
+{% endif %}
+
+<section class="panel" id="new-deal" style="margin-top:22px">
+  <div class="hd"><h2>New deal</h2><span class="muted small">Only the name is required; everything else can be set later.</span></div>
   <div class="bd">
     <form method="post" action="/deals">
       <div class="form-grid">
@@ -38,25 +80,8 @@
           </select></label>
         <label class="field">Valuation date<input type="date" name="valuation_date"></label>
       </div>
-      <p style="margin:14px 0 0"><button class="btn primary" type="submit">Create deal</button></p>
+      <p style="margin:16px 0 0"><button class="btn primary" type="submit">Create deal</button></p>
     </form>
   </div>
 </section>
-
-{% if deals %}
-<div class="cards">
-  {% for d in deals %}
-  <a class="card" href="/deals/{{ d.id }}">
-    <strong>{{ d.name }}</strong>
-    <div class="kv" style="margin-top:6px">
-      {% if d.target %}<span>Target: {{ d.target }}</span>{% endif %}
-      <span>{{ d.standard }}</span><span>{{ d.base_unit }}</span>
-      <span>Created {{ d.created_at[:10] }}</span>
-    </div>
-  </a>
-  {% endfor %}
-</div>
-{% else %}
-<p class="empty">No deals yet.</p>
-{% endif %}
 {% endblock %}

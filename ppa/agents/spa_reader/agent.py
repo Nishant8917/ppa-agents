@@ -1,6 +1,7 @@
 """SPA Reader agent (CLAUDE.md 8.2): consideration and key terms, each with clause, page and quote.
 
   1. text    PDF/Word -> clause-numbered passages with page numbers           ppa.intake.doc_text
+             SPA first, then any file tagged `deal_doc` (funds flow, closing statement)
   2. search  score passages by section keywords; send the preamble + relevant clauses only
              (the whole text when it is short)
   3. extract one model call -> SpaExtraction (amounts as written, quotes, clause refs)
@@ -33,6 +34,7 @@ KEYWORDS = {
     "definitions": 1, "means": 0.5,
 }
 SHORT_DOC_CHARS = 18_000
+DEAL_DOC_CHARS = 6_000
 MAX_EXCERPT_CHARS = 16_000
 ADDS_TO_PRICE = {"cash_at_close", "deferred", "equity_issued", "seller_note"}
 
@@ -45,9 +47,10 @@ class SpaReaderAgent(Agent):
     name = "spa_reader"
     title = "SPA reader"
     phase = 1
-    reads = ["files"]
+    reads = ["files", "deal.base_unit"]
     writes = ["consideration", "deal.valuation_date"]
-    description = "Consideration components and deal terms from the SPA, each with clause, page and quote."
+    description = ("Consideration components, payment dates and deal terms from the SPA and deal documents, "
+                   "each with clause, page and quote.")
 
     def precheck(self, state: DealState) -> str | None:
         if not any(f.role == "spa" for f in state.files):
@@ -95,6 +98,30 @@ class SpaReaderAgent(Agent):
         excerpt = "\n\n".join(f"[p.{p.page} · {('clause ' + p.clause) if p.clause else 'preamble'}]\n{p.text}"
                               for p in chosen)
 
+        # other deal documents (funds flow, closing statement): relevant passages only, capped
+        docs: list[tuple[str, list]] = [(f.original_name, pages)]
+        for d in (d for d in state.files if d.role == "deal_doc" and d.kind in ("pdf", "word")):
+            try:
+                d_pages = doc_text.pages_of(ctx.upload_dir / d.name)
+            except Exception as exc:
+                notes.append(f"Could not read {d.original_name}: {type(exc).__name__}: {exc}")
+                continue
+            d_ps = [p for p in doc_text.passages(d_pages) if doc_text.score(p, KEYWORDS) >= 2]
+            d_ps = sorted(d_ps, key=lambda p: -doc_text.score(p, KEYWORDS))
+            picked, size = [], 0
+            for p in d_ps:
+                if size > DEAL_DOC_CHARS:
+                    break
+                picked.append(p)
+                size += len(p.text)
+            if picked:
+                docs.append((d.original_name, d_pages))
+                excerpt += f"\n\n=== Document: {d.original_name} ===\n\n" + "\n\n".join(
+                    f"[p.{p.page} · {('clause ' + p.clause) if p.clause else 'text'}]\n{p.text}"
+                    for p in sorted(picked, key=lambda p: (p.page, d_ps.index(p))))
+                notes.append(f"Also read {len(picked)} relevant passage(s) from deal document {d.original_name}.")
+        all_text = "\n".join(doc_text.full_text(pg) for _, pg in docs)
+
         # 3. extract
         if ctx.llm is None:
             raise RuntimeError("SPA reader needs a model connection")
@@ -123,17 +150,18 @@ class SpaReaderAgent(Agent):
         def ref(c: Cite | None) -> tuple[SourceRef | None, bool]:
             if c is None:
                 return None, False
-            page = doc_text.locate(c.quote, pages)
-            ok = page is not None
-            if not ok:
-                unverified.append(c.quote[:60])
-            return SourceRef(file=f.original_name, page=page or c.page, clause=c.clause, quote=c.quote[:200]), ok
+            for name, pg in docs:                    # SPA first, then deal documents
+                page = doc_text.locate(c.quote, pg)
+                if page is not None:
+                    return SourceRef(file=name, page=page, clause=c.clause, quote=c.quote[:200]), True
+            unverified.append(c.quote[:60])
+            return SourceRef(file=f.original_name, page=c.page, clause=c.clause, quote=c.quote[:200]), False
 
         items: list[ConsiderationItem] = []
         for comp in x.components:
             src, ok = ref(comp.cite)
             parsed = units.parse_amount(comp.amount_text)
-            in_doc = bool(comp.amount_text) and doc_text.norm(comp.amount_text) in doc_text.norm(text)
+            in_doc = bool(comp.amount_text) and doc_text.norm(comp.amount_text) in doc_text.norm(all_text)
             value, unit, why = None, base, None
             if parsed:
                 amount, cur = parsed
@@ -185,6 +213,9 @@ class SpaReaderAgent(Agent):
                             status="filled" if iso else "needs_answer",
                             reasoning=None if iso else "Date not confirmed in the quoted text.")
 
+        for it, comp in zip(items, x.components):
+            it.due_date = dval(comp.due_date)
+
         pct = None
         if x.pct_acquired_text:
             m = re.search(r"(\d+(?:\.\d+)?)\s*(%|per\s*cent|percent)", x.pct_acquired_text, re.I)
@@ -210,6 +241,7 @@ class SpaReaderAgent(Agent):
                                        ("target", x.target)) if v},
             signing_date=dval(x.signing_date), closing_date=dval(x.closing_date), pct_acquired=pct,
             adjustments=adjustments, non_compete={"covenants": nc} if nc else None, source_file=f.original_name,
+            source_files=[n for n, _ in docs],
             terms={"open_points": x.open_points, "unverified_quotes": unverified,
                    "model_cost_usd": res.total_cost_usd})
         updates: dict = {"consideration": con}
@@ -254,11 +286,19 @@ class SpaReaderAgent(Agent):
                     text=f"{it.description}{where}: the amount could not be read. What is it ({lab})?"))
         if adjustments:
             kinds = ", ".join(sorted({a["kind"].replace("_", " ") for a in adjustments}))
-            questions.append(Question(
-                id=_qid("adjustments"), agent=self.name, field_path="consideration.adjustments",
-                text=f"The price is adjusted for {kinds} under completion accounts. Has the final adjustment been "
-                     "agreed? If so, enter the amount; otherwise the unadjusted price is used for now.",
-                options=["Final adjustment agreed (I will enter it)", "Not yet — use the unadjusted price"]))
+            if x.price_mechanism == "locked_box":
+                questions.append(Question(
+                    id=_qid("adjustments"), agent=self.name, field_path="consideration.adjustments",
+                    text="The price is fixed under a locked box; the Sellers must repay any leakage since the locked "
+                         "box date. Has any leakage been identified? If so, enter the amount; otherwise the stated "
+                         "price is used.",
+                    options=["No leakage identified — use the stated price", "Leakage identified (I will enter it)"]))
+            else:
+                questions.append(Question(
+                    id=_qid("adjustments"), agent=self.name, field_path="consideration.adjustments",
+                    text=f"The price is adjusted for {kinds} under completion accounts. Has the final adjustment "
+                         "been agreed? If so, enter the amount; otherwise the unadjusted price is used for now.",
+                    options=["Final adjustment agreed (I will enter it)", "Not yet — use the unadjusted price"]))
         if not cd:
             questions.append(Question(id=_qid("closing_date"), agent=self.name, field_path="deal.valuation_date",
                                       text="No specific closing date was found. What is the acquisition (valuation) date?"))

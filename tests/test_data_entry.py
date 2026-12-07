@@ -52,6 +52,11 @@ def test_full_pack_merges_files_and_units(recorded_llm):
     assert borrowings == {"long_term_borrowings", "short_term_borrowings"}
     # customer list / asset register are not treated as financial statements
     assert not any("Customer" in m.source_label for m in s.mapping_log)
+    # ...but they are inventoried for Identification / Fair value / MPEEM
+    sup = s.supporting
+    assert [e["file"] for e in sup["customer_list"]] == ["Acme_Customer_Revenue.xlsx"]
+    assert [e["file"] for e in sup["fixed_asset_register"]] == ["Acme_Fixed_Asset_Register.xlsx"]
+    assert set(sup["missing"]) == {"order_book", "headcount"}
 
 
 def test_offline_falls_back_to_questions():

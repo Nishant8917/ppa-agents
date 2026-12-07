@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.data_entry.schema import MappingBatch
+from ppa.intake.classifier import SUPPORTING_TYPES
 from ppa.intake import fsa, mapper, reconcile, units
 from ppa.intake.tables import SourceRow, SourceTable, tables_from_file
 from ppa.state.models import (DealState, Financials, MappingDecision, Question, SourceRef, Val)
@@ -55,8 +56,8 @@ class DataEntryAgent(Agent):
     name = "data_entry"
     title = "Data entry"
     phase = 1
-    reads = ["files"]
-    writes = ["financials", "mapping_log"]
+    reads = ["files", "deal.base_unit"]
+    writes = ["financials", "mapping_log", "supporting"]
     description = "Client financials (any layout) → GT FSA P&L and FSA BS, reconciled, with questions."
 
     def precheck(self, state: DealState) -> str | None:
@@ -88,11 +89,12 @@ class DataEntryAgent(Agent):
             tables.extend(found)
         tables = [t for t in tables if t.classification in ("pnl", "bs", "projections", "other", "cashflow")]
         fin_tables = [t for t in tables if t.classification != "cashflow"]
+        supporting = self._supporting(state)
         if not fin_tables:
             questions.append(Question(id=_qid("no_tables"), agent=self.name, field_path="financials",
                                       blocking=True, text="No financial tables with year columns were found in "
                                       "the uploaded files. Which file holds the P&L and balance sheet?"))
-            return AgentResult(updates={}, questions=questions, notes=notes)
+            return AgentResult(updates={"supporting": supporting}, questions=questions, notes=notes)
         ctx.log(f"found {len(fin_tables)} table(s): " + "; ".join(t.where for t in fin_tables))
 
         # 2. units
@@ -215,7 +217,33 @@ class DataEntryAgent(Agent):
 
         fin = Financials(historicals=hist, projections=proj, periods_actual=periods_a, periods_estimate=periods_e,
                          unit=base_unit, checks=checks, tables=table_summaries)
-        return AgentResult(updates={"financials": fin, "mapping_log": decisions}, questions=questions, notes=notes)
+        found = {k: len(v) for k, v in supporting.items() if k in SUPPORTING_TYPES and v}
+        if found:
+            notes.append("Supporting schedules found: " + ", ".join(
+                f"{k.replace('_', ' ')} ({n})" for k, n in found.items()) + ".")
+        return AgentResult(updates={"financials": fin, "mapping_log": decisions, "supporting": supporting},
+                           questions=questions, notes=notes)
+
+    # ------------------------------------------------------------------ supporting schedules
+    @staticmethod
+    def _supporting(state: DealState) -> dict:
+        """Inventory of non-financial client sheets that downstream agents parse: customer list
+        (Identification, MPEEM attrition), order book (Identification, MPEEM backlog), headcount
+        (MPEEM assembled workforce) and fixed asset register (Fair value, MPEEM CAC). Only where each
+        one is; no values are read here."""
+        inv: dict = {k: [] for k in SUPPORTING_TYPES}
+        for f in state.files:
+            if f.role != "client_data":
+                continue
+            for sh in f.sheets:
+                if sh.classification in SUPPORTING_TYPES:
+                    inv[sh.classification].append({
+                        "file": f.original_name, "stored_as": f.name, "sheet": sh.name,
+                        "used_range": sh.used_range, "periods": sh.periods, "unit_hint": sh.unit_hint,
+                        "confidence": sh.classification_confidence,
+                        "set_by": "user" if sh.classification_overridden else "data_entry"})
+        inv["missing"] = [k for k in SUPPORTING_TYPES if not inv[k]]
+        return inv
 
     # ------------------------------------------------------------------ mapping
     def _map(self, state, ctx, tables, answers, notes):

@@ -69,8 +69,26 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
                                            message=f"'{row.label}' in {table.where} equals the lines above it."))
             block = []
             continue
+        k = _inner_subtotal_span(row, block, abs_tol)
+        if k:                     # e.g. "Shareholders' funds" = the 2 lines above it: keep it, drop its parts
+            del block[-k:]
         block.append(row)
     return out
+
+
+def _inner_subtotal_span(row, block: list, abs_tol: float) -> int:
+    """If `row` equals the sum of the last k (>= 2) rows of `block` in every period, return k.
+    Catches subtotals whose label does not start with 'Total' (e.g. "Shareholders' funds")."""
+    periods = [p for p, v in row.values.items() if v is not None]
+    if len(periods) < 2 or len(block) < 2:
+        return 0
+    for k in range(2, len(block) + 1):
+        tail = block[-k:]
+        if all(all(r.values.get(p) is not None for r in tail)
+               and close(row.values[p], sum(r.values[p] for r in tail), abs_tol) for p in periods):
+            if any(row.values[p] for p in periods):
+                return k
+    return 0
 
 
 def subtotal_checks(values: dict[str, dict[str, float]], source_totals: dict[str, dict[str, tuple[float, str]]],

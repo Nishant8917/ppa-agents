@@ -53,3 +53,23 @@ def test_doc_text_clauses_and_quote_location(synthetic_fixtures):
     assert "3.4" in clauses and "9.1" in clauses and "31" not in clauses   # '31 March' is not a clause
     assert doc_text.locate("an additional amount of up to INR 200,000,000", pages) == 2
     assert doc_text.locate("a sentence that is not in the agreement", pages) is None
+
+
+def test_guess_role_new_roles():
+    from ppa.intake.uploads import guess_role
+    assert guess_role("Funds_Flow_Statement.pdf", "pdf") == "deal_doc"
+    assert guess_role("Closing Statement.docx", "word") == "deal_doc"
+    assert guess_role("CapitalIQ_peers.xlsx", "excel") == "market_data"
+    assert guess_role("Acme_SPA.pdf", "pdf") == "spa"
+    assert guess_role("Acme_Business_Plan.xlsx", "excel") == "client_data"
+
+
+def test_fresh_case_inner_subtotal_not_double_counted():
+    """'Shareholders' funds' sits inside 'Total sources of funds'; the client arithmetic still adds up."""
+    from ppa.config import ROOT
+    from ppa.intake import reconcile
+    from ppa.intake.tables import tables_from_file
+    f = ROOT / "fixtures/synthetic/fresh_case/Nimbus_Financials_FY22-FY25.xlsx"
+    tables, _ = tables_from_file(f, f.name, {})
+    checks = [c for t in tables for c in reconcile.source_arithmetic(t, abs_tol=0.5)]
+    assert checks and not [c for c in checks if c.status == "fail"]

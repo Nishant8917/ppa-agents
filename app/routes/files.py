@@ -16,11 +16,13 @@ from ppa.state.models import FileRecord, RunEvent
 router = APIRouter()
 
 MAX_BYTES = 200 * 1024 * 1024
-ROLES = {"client_data", "template", "spa", "other"}
+ROLES = {"client_data", "template", "spa", "deal_doc", "market_data", "other"}
 
 
 def _files_panel(request: Request, deal_id: str):
-    return templates.TemplateResponse(request, "partials/files.html", workspace_context(store.load(deal_id)))
+    resp = templates.TemplateResponse(request, "partials/files.html", workspace_context(store.load(deal_id)))
+    resp.headers["HX-Trigger-After-Settle"] = "files-changed"     # refresh the summary tiles
+    return resp
 
 
 @router.post("/deals/{deal_id}/files", response_class=HTMLResponse)

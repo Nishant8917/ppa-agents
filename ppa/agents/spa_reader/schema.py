@@ -13,6 +13,11 @@ class Cite(BaseModel):
     quote: str = Field(..., max_length=220, description="Short verbatim snippet copied exactly from the text")
 
 
+class DateItem(BaseModel):
+    iso: str | None = Field(None, description="YYYY-MM-DD, only if the document states a specific date")
+    cite: Cite
+
+
 class Component(BaseModel):
     type: Literal["cash_at_close", "deferred", "contingent_earnout", "equity_issued", "seller_note",
                   "escrow_holdback", "other"]
@@ -23,12 +28,8 @@ class Component(BaseModel):
     part_of_component: str | None = Field(None, description="For escrow/holdback carved out of another "
                                           "payment, that payment's type (e.g. 'cash_at_close'); else null")
     timing: str | None = Field(None, max_length=160)
+    due_date: DateItem | None = Field(None, description="Payment date, only if a specific date is stated")
     conditions: str | None = Field(None, max_length=300)
-    cite: Cite
-
-
-class DateItem(BaseModel):
-    iso: str | None = Field(None, description="YYYY-MM-DD, only if the document states a specific date")
     cite: Cite
 
 

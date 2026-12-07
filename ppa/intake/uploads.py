@@ -21,8 +21,14 @@ def guess_role(name: str, kind: str) -> str:
     low = name.lower()
     if kind in ("pdf", "word") and re.search(r"(\bspa\b|share purchase|purchase agreement)", low.replace("_", " ")):
         return "spa"
-    if kind == "excel" and re.search(r"\b(template|skeleton)\b", low.replace("_", " ")):
+    spaced = low.replace("_", " ")
+    if kind == "excel" and re.search(r"\b(template|skeleton)\b", spaced):
         return "template"
+    if re.search(r"\b(funds? flow|closing statement|completion statement|completion accounts|disclosure letter)\b",
+                 spaced):
+        return "deal_doc"
+    if re.search(r"\b(capital ?iq|ciq|bloomberg|peers?|comparables|beta|risk free|erp|size premium)\b", spaced):
+        return "market_data"
     return "client_data"
 
 

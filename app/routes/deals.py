@@ -11,7 +11,7 @@ from ppa.state.models import DealMeta, RunEvent
 
 router = APIRouter()
 
-PANELS = {"files", "mappings", "questions", "agents", "workbook", "fsa", "consideration"}
+PANELS = {"files", "mappings", "questions", "agents", "workbook", "fsa", "consideration", "summary"}
 
 
 def _load(deal_id: str):
@@ -99,7 +99,9 @@ def run(request: Request, deal_id: str, agent: str = Form("")):
         store.save(state)
     ctx = workspace_context(store.load(deal_id))
     ctx["running"] = ctx["running"] or started
-    return templates.TemplateResponse(request, "partials/agents.html", ctx)
+    resp = templates.TemplateResponse(request, "partials/agents.html", ctx)
+    resp.headers["HX-Trigger-After-Settle"] = "run-started"   # summary strip starts polling
+    return resp
 
 
 @router.get("/deals/{deal_id}/log", response_class=HTMLResponse)

@@ -2,8 +2,10 @@
 
 * run_all / run_agent / rerun_downstream. One run at a time per deal, in a background thread
   (start_run) so the web UI stays responsive and polls the agent board.
-* Agents run in dependency order. An agent is `blocked` if an upstream agent is not done, its
-  precheck fails, or an upstream agent has unanswered blocking questions. Other branches continue.
+* Agents run in dependency order. An agent is `blocked` if one of its `required` paths is empty, the
+  agent producing a required path errored or has unanswered blocking questions, or its precheck fails.
+  Optional upstream agents (producing only non-required reads) never block it: it runs with what is
+  there and leaves placeholders / questions. Other branches always continue.
 * Writes outside an agent's declared `writes` are rejected. Analyst overrides
   (status == "overridden", mapping method == "user") are never overwritten by a re-run.
 * State is saved after every agent step, with a snapshot in the run folder.
@@ -19,7 +21,7 @@ from pydantic import BaseModel
 
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.registry import all_agents
-from ppa.orchestrator.graph import build_graph, downstream, readers_of, topo_order
+from ppa.orchestrator.graph import paths_overlap, build_graph, downstream, readers_of, topo_order
 from ppa.state import store
 from ppa.state.models import AgentState, DealState, Question, RunEvent, now_iso
 
@@ -112,7 +114,7 @@ def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
             st.notes = [f"Planned for phase {agent.phase}."]
             continue
 
-        reason = _blocked_reason(agent, state, deps)
+        reason = _blocked_reason(agent, state, deps, by_name)
         if reason:
             st.status, st.notes, st.last_run = "blocked", [reason], now_iso()
             store.log_event(state, RunEvent(kind="agent_blocked", agent=name, message=reason))
@@ -179,17 +181,62 @@ class LazyLLM:
         return self._client.complete(req)
 
 
-def _blocked_reason(agent: Agent, state: DealState, deps: dict[str, set[str]]) -> str | None:
-    for up in sorted(deps.get(agent.name, ())):
-        up_state = state.agents.get(up)
-        if up_state is None or up_state.status != "done":
-            status = up_state.status if up_state else "not_run"
+def _blocked_reason(agent: Agent, state: DealState, deps: dict[str, set[str]],
+                    by_name: dict[str, Agent] | None = None) -> str | None:
+    by_name = by_name or {}
+    ups = deps.get(agent.name, set())
+    required_ups: set[str] = set()
+    for path in agent.required:
+        producers = [u for u in sorted(ups) if u in by_name
+                     and any(paths_overlap(path, w) for w in by_name[u].writes)]
+        if not producers:
+            continue                                   # uploads / deal form: the precheck covers these
+        required_ups.update(producers)
+        if _is_empty(_get_path(state, path)):
+            who = ", ".join(f"{by_name[u].title} ({_status(state, u)})" for u in producers)
+            return f"Needs {path} from {who} or an analyst entry."
+    if not agent.required:                             # no declaration: every upstream agent is required
+        required_ups = set(ups)
+    for up in sorted(required_ups):
+        status = _status(state, up)
+        if status in ("error", "queued", "running", "not_run"):
+            if status == "not_run" and not _is_empty(_outputs(state, by_name.get(up))):
+                continue                               # produced in an earlier run
             return f"Waiting on upstream agent '{up}' ({status.replace('_', ' ')})."
-    pending = [q for q in state.questions
-               if q.blocking and not q.answer and (q.agent in deps.get(agent.name, ()))]
+    pending = [q for q in state.questions if q.blocking and not q.answer and q.agent in required_ups]
     if pending:
         return f"{len(pending)} unanswered blocking question(s) from upstream agents."
     return agent.precheck(state)
+
+
+def _status(state: DealState, name: str) -> str:
+    st = state.agents.get(name)
+    return st.status if st else "not_run"
+
+
+def _outputs(state: DealState, agent: Agent | None) -> Any:
+    return [_get_path(state, w) for w in agent.writes] if agent else None
+
+
+def _get_path(state: DealState, path: str) -> Any:
+    obj: Any = state
+    for p in path.split("."):
+        if obj is None:
+            return None
+        obj = obj.get(p) if isinstance(obj, dict) else getattr(obj, p, None)
+    return obj
+
+
+def _is_empty(v: Any) -> bool:
+    if v is None or v == "" or v == [] or v == {}:
+        return True
+    if isinstance(v, list):
+        return all(_is_empty(x) for x in v)
+    if isinstance(v, BaseModel):
+        if hasattr(v, "value") and hasattr(v, "set_by"):           # Val
+            return v.value is None
+        return not v.model_dump(exclude_defaults=True)
+    return False
 
 
 def _apply(state: DealState, agent: Agent, result: AgentResult) -> None:

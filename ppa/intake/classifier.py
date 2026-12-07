@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import re
 
-SHEET_TYPES = ["pnl", "bs", "cashflow", "projections", "customer_list", "fixed_asset_register",
-               "notes", "other"]
+SHEET_TYPES = ["pnl", "bs", "cashflow", "projections", "customer_list", "order_book", "headcount",
+               "fixed_asset_register", "notes", "other"]
+SUPPORTING_TYPES = ["customer_list", "order_book", "headcount", "fixed_asset_register"]
 
 _NAME_RULES: list[tuple[str, str]] = [
     (r"\b(p\s*&\s*l|pnl|p\s*and\s*l|profit|income\s*statement|is)\b", "pnl"),
     (r"\b(bs|balance\s*sheet|b/s)\b", "bs"),
     (r"\b(cash\s*flow|cfs|cf)\b", "cashflow"),
     (r"\b(projection|forecast|budget|plan|bp|pfi)\b", "projections"),
+    (r"\b(order\s*book|backlog|unexecuted|open\s*orders?)\b", "order_book"),
+    (r"\b(headcount|head\s*count|employees?|manpower|workforce|staff|payroll)\b", "headcount"),
     (r"\b(customer|client)s?\b", "customer_list"),
     (r"\b(far|fixed\s*asset|asset\s*register)\b", "fixed_asset_register"),
     (r"\b(note|schedule)s?\b", "notes"),
@@ -23,6 +26,8 @@ _CONTENT_RULES: dict[str, list[str]] = {
            "borrowings", "equity and liabilities", "property, plant"],
     "cashflow": ["cash flow from operating", "operating activities", "investing activities",
                  "financing activities"],
+    "order_book": ["order value", "unexecuted", "backlog", "order book", "po number", "purchase order"],
+    "headcount": ["designation", "grade", "headcount", "ctc", "employee code", "date of joining"],
 }
 
 

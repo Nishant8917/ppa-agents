@@ -86,7 +86,10 @@ class FileRecord(BaseModel):
     kind: Literal["excel", "csv", "pdf", "word", "other"]
     size_bytes: int
     uploaded_at: str = Field(default_factory=now_iso)
-    role: Literal["client_data", "template", "spa", "other"] = "client_data"
+    # client_data: financials, projections, customer list, order book, headcount, fixed asset register
+    # spa: the share purchase agreement · deal_doc: funds flow, closing statement, disclosure letter
+    # market_data: Capital IQ / Bloomberg peer export, Rf / ERP / size premium / CRP tables
+    role: Literal["client_data", "template", "spa", "deal_doc", "market_data", "other"] = "client_data"
     sheets: list[SheetProfile] = []
     pages: int | None = None
     profile_error: str | None = None
@@ -135,6 +138,7 @@ class ConsiderationItem(BaseModel):
     description: str = ""
     amount: Val[float]
     timing: str | None = None
+    due_date: Val[str] | None = None            # stated payment date, if the document gives one
     conditions: str | None = None
     needs_fair_value: bool = False
 
@@ -151,6 +155,7 @@ class Consideration(BaseModel):
     adjustments: list[dict[str, Any]] = []             # net debt, working capital, leakage
     non_compete: dict[str, Any] | None = None
     source_file: str | None = None
+    source_files: list[str] = []                       # SPA first, then any deal documents read
     terms: dict[str, Any] = {}
 
 
@@ -175,7 +180,11 @@ class DealState(BaseModel):
     files: list[FileRecord] = []
     financials: Financials = Financials()
     mapping_log: list[MappingDecision] = []
+    # inventory of non-financial client sheets (customer list, order book, headcount, fixed asset register)
+    supporting: dict[str, Any] = {}
     consideration: Consideration = Consideration()
+    # fair value of consideration: PV of deferred / holdbacks, earn-out fair value, total at fair value
+    consideration_fv: dict[str, Any] = {}
     identification: dict[str, Any] = {}
     fair_value: dict[str, Any] = {}
     comparables: dict[str, Any] = {}

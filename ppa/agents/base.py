@@ -49,6 +49,7 @@ class Agent(ABC):
     writes: list[str] = []
     required: list[str] = []
     description: str = ""
+    spec: Any = None                   # ppa.agents.specs.AgentSpec, attached by the registry
 
     def precheck(self, state: DealState) -> str | None:
         """Return a reason string if the agent cannot run yet (missing inputs), else None."""

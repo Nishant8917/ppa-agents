@@ -10,7 +10,7 @@ from ppa import config
 from ppa.intake import fsa, units
 from ppa.agents.registry import all_agents
 from ppa.orchestrator import runner
-from ppa.orchestrator.graph import build_graph, topo_order
+from ppa.orchestrator.graph import build_graph, stages, topo_order
 from ppa.state.models import DealState
 
 APP_DIR = Path(__file__).resolve().parent
@@ -22,10 +22,21 @@ STATUS_LABEL = {
 }
 CLASS_LABEL = {
     "pnl": "P&L", "bs": "Balance sheet", "cashflow": "Cash flow", "projections": "Projections",
-    "customer_list": "Customer list", "fixed_asset_register": "Fixed asset register",
+    "customer_list": "Customer list", "order_book": "Order book", "headcount": "Headcount",
+    "fixed_asset_register": "Fixed asset register",
     "notes": "Notes", "other": "Other",
 }
 templates.env.globals.update(STATUS_LABEL=STATUS_LABEL, CLASS_LABEL=CLASS_LABEL)
+
+
+def asset(name: str) -> str:
+    """/static URL with the file's modification time, so browsers never keep a stale copy."""
+    f = Path(__file__).parent / "static" / name
+    v = int(f.stat().st_mtime) if f.exists() else 0
+    return f"/static/{name}?v={v}"
+
+
+templates.env.globals["asset"] = asset
 templates.env.filters["q"] = lambda s: quote(str(s), safe="")
 
 
@@ -45,18 +56,40 @@ templates.env.filters["num"] = _num
 templates.env.globals["UNIT_LABELS"] = units.LABELS
 
 
+# Agents shown in the UI. The full pipeline stays in code (and in the Agent Tracker); the screen shows
+# only what is built for the current demo. Override with PPA_VISIBLE_AGENTS=all or a comma list.
+PLAIN = {
+    "data_entry": ("Reads the client's financial statements and fills GT's FSA P&L and balance sheet.",
+                   "Client financials, business plan (Excel, CSV, PDF)"),
+    "spa_reader": ("Reads the share purchase agreement and lists what is being paid, when, and on what terms.",
+                   "SPA (PDF or Word), funds flow / closing statement"),
+}
+
+
+def visible_agents() -> set[str] | None:
+    raw = (config.setting("PPA_VISIBLE_AGENTS", "data_entry,spa_reader") or "").strip()
+    return None if raw.lower() == "all" else {x.strip() for x in raw.split(",") if x.strip()}
+
+
 def agent_board(state: DealState) -> list[dict]:
     agents = all_agents()
     by_name = {a.name: a for a in agents}
     deps = build_graph(agents)
+    stage = stages(agents)
+    order = topo_order(agents)
     rows = []
-    for name in topo_order(agents):
+    show = visible_agents()
+    for name in order:
+        if show is not None and name not in show:
+            continue
         a = by_name[name]
         st = state.agents.get(name)
         status = st.status if st else ("not_run" if a.built else "not_built")
         rows.append({
             "name": name, "title": a.title, "phase": a.phase, "built": a.built,
-            "description": a.description, "needs": sorted(deps[name]),
+            "description": a.description, "stage": stage[name],
+            "plain": PLAIN.get(name, (a.description, ""))[0], "reads_plain": PLAIN.get(name, ("", ""))[1],
+            "needs": [by_name[u].title for u in sorted(deps[name], key=order.index)],
             "status": status, "last_run": st.last_run if st else None,
             "notes": st.notes if st else [], "error": st.error if st else None,
             "open_questions": sum(1 for q in state.questions if q.agent == name and not q.answer),
@@ -111,11 +144,41 @@ def fsa_view(state: DealState) -> dict:
             "balance": bal}
 
 
+def summary_view(state: DealState, board: list[dict], open_q: list) -> dict:
+    """Headline tiles and the stage strip for the workspace."""
+    maps = state.mapping_log
+    good = sum(1 for m in maps if m.confidence in ("high", "medium"))
+    checks = state.financials.checks
+    con = state.consideration
+    stages: dict[int, list[dict]] = {}
+    for a in board:
+        stages.setdefault(a["stage"], []).append(a)
+    built = [a for a in board if a["built"]]
+    return {
+        "files": len(state.files),
+        "mapped_pct": round(100 * good / len(maps)) if maps else None,
+        "mapped_n": len(maps),
+        "checks_pass": sum(1 for c in checks if c.status == "pass"),
+        "checks_fail": sum(1 for c in checks if c.status == "fail"),
+        "open_q": len(open_q),
+        "blocking_q": sum(1 for q in open_q if q.blocking),
+        "price": con.total_excl_contingent.value if con.total_excl_contingent else None,
+        "earnout": con.contingent_max.value if con.contingent_max else None,
+        "agents_done": sum(1 for a in built if a["status"] == "done"),
+        "agents_built": len(built),
+        "agents_total": len(board),
+        "stages": [{"n": n, "agents": stages[n]} for n in sorted(stages)],
+    }
+
+
 def workspace_context(state: DealState) -> dict:
     open_q = [q for q in state.questions if not q.answer]
+    board = agent_board(state)
     return {
+        "summary": summary_view(state, board, open_q),
+        "agent_titles": {a["name"]: a["title"] for a in board},
         "state": state, "deal": state.deal, "running": runner.is_running(state.deal.id),
-        "board": agent_board(state),
+        "board": board,
         "open_questions": sorted(open_q, key=lambda q: (not q.blocking, q.agent)),
         "answered_questions": [q for q in state.questions if q.answer],
         "line_items": fsa_line_items(),

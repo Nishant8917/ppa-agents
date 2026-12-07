@@ -40,6 +40,30 @@ def topo_order(agents: list[Agent]) -> list[str]:
     return order
 
 
+def stages(agents: list[Agent]) -> dict[str, int]:
+    """Stage number per agent (1 = no upstream agents). Agents in the same stage do not depend on
+    each other and could run in parallel; the runner currently runs them one after another."""
+    deps = build_graph(agents)
+    stage: dict[str, int] = {}
+    for name in topo_order(agents):
+        stage[name] = 1 + max((stage[u] for u in deps[name]), default=0)
+    return stage
+
+
+def edges(agents: list[Agent]) -> list[tuple[str, str, list[str]]]:
+    """(producer, consumer, [overlapping paths]) for every dependency."""
+    out = []
+    for consumer in agents:
+        for producer in agents:
+            if producer is consumer:
+                continue
+            paths = sorted({w if len(w) >= len(r) else r for r in consumer.reads for w in producer.writes
+                            if paths_overlap(r, w)})
+            if paths:
+                out.append((producer.name, consumer.name, paths))
+    return out
+
+
 def downstream(agents: list[Agent], roots: set[str]) -> set[str]:
     """All agents reachable from `roots` (inclusive)."""
     deps = build_graph(agents)

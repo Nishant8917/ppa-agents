@@ -3,7 +3,7 @@
   <div class="hd"><h2>Workbook</h2></div>
   <div class="bd">
     {% if state.output_workbook %}
-      <p style="margin-top:0"><a class="btn primary" href="/deals/{{ deal.id }}/download">Download filled workbook</a></p>
+      <p style="margin-top:0"><a class="btn primary" href="/deals/{{ deal.id }}/download">⬇ Download filled workbook</a></p>
       {% set r = state.output_report %}
       {% if r %}
       <p class="small">{{ r.summary }}</p>

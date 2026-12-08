@@ -118,6 +118,7 @@ class DataEntryAgent(Agent):
         proj: dict[str, dict[str, Val[float]]] = {}
         raw_inputs: dict[str, dict[str, list[tuple[float, SourceRef, str, SourceRow]]]] = defaultdict(lambda: defaultdict(list))
         source_totals: dict[str, dict[str, tuple[float, str]]] = defaultdict(dict)
+        fallback: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
         table_summaries = []
         checks = []
         for t in fin_tables:
@@ -144,12 +145,27 @@ class DataEntryAgent(Agent):
                     if li.is_subtotal:
                         source_totals[li.id].setdefault(period, (abs(val) if li.statement == "bs" else val,
                                                                  f"{t.where} {row.cells.get(period, '')}"))
+                        if li.fallback_input:   # used only if the file has no detail lines for it
+                            fval = -val if (fsa.is_expense(li.id) and flip.get("_expenses")) else val
+                            ref = SourceRef(file=t.file, sheet=t.sheet, page=t.page, cell=row.cells.get(period),
+                                            quote=f"{row.label}: {v:,.2f} {units.LABELS.get(unit, unit)}"[:200])
+                            fallback[li.id][period].append((fval, ref, dec.confidence, row))
                         continue
                     if flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses")):
                         val = -val
                     ref = SourceRef(file=t.file, sheet=t.sheet, page=t.page, cell=row.cells.get(period),
                                     quote=f"{row.label}: {v:,.2f} {units.LABELS.get(unit, unit)}"[:200])
                     raw_inputs[li.id][period].append((val, ref, dec.confidence, row))
+
+        # A total with no detail lines in any file (e.g. projections give one "Tax" line) is carried as its
+        # main input line, so the statement still adds up; the reasoning says so.
+        pushed: set[tuple[str, str]] = set()
+        for sid, per in fallback.items():
+            li = fsa.by_id()[sid]
+            for period, entries in per.items():
+                if not any(period in raw_inputs.get(ref, {}) for _, ref in li.formula):
+                    raw_inputs[li.fallback_input][period].extend(entries)
+                    pushed.add((li.fallback_input, period))
 
         conflicts = []
         for fid, per in raw_inputs.items():
@@ -170,7 +186,9 @@ class DataEntryAgent(Agent):
                 target.setdefault(fid, {})[period] = Val[float](
                     value=round(total, 6), unit=base_unit, period=period, sources=[e[1] for e in chosen],
                     confidence=conf, status="filled", set_by=self.name,
-                    reasoning=("Sum of: " + " + ".join(labels)) if len(labels) > 1 else None)
+                    reasoning=("Sum of: " + " + ".join(labels)) if len(labels) > 1 else
+                    (f"Only a total was given ('{labels[0]}'); carried as {fsa.by_id()[fid].label}."
+                     if (fid, period) in pushed else None))
 
         periods_a = sorted({p for v in hist.values() for p in v})
         periods_e = sorted({p for v in proj.values() for p in v})

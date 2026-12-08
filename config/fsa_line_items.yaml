@@ -1,158 +1,192 @@
-# GT FSA canonical line items.
+# GT FSA canonical line items, in the order and wording of GT's FSA-PL and FSA -BS sheets.
 #
-# STATUS: PROVISIONAL. The FSA P&L / FSA BS tabs were not visible in the reference material, so this
-# list follows a generic Indian Schedule III layout. Replace labels, order and subtotal formulas once
-# GT's FSA skeleton has been run through `ppa.tools.structure_dump`. Overrides go in
-# local/fsa_line_items.yaml on the GT laptop.
+# STATUS: layout taken from screenshots of GT's populated FSA template (8 Dec 2026): sheet names, row
+# order, labels. Still to confirm with `ppa.tools.structure_dump` on the GT laptop: which rows are
+# formulas, the expense rows hidden between Total Revenue and EBITDA, and the sign GT uses for expenses.
+# Overrides go in local/fsa_line_items.yaml on the GT laptop.
 #
-# sign: how an INPUT value is stored. All inputs are stored as positive magnitudes ("positive");
-# subtotal_formula says whether a line is added or subtracted. Configurable once GT's convention is known.
-# subtotal_formula: expression over ids using + and - only. Evaluated by Python, never by the model.
+# Values are stored internally as positive magnitudes; subtotal_formula says whether a line adds or
+# subtracts (evaluated by Python, never by the model). template_sign: -1 means the line is written into
+# GT's sheet as a negative number (operating expenses appear negative on GT's FSA-PL).
+# fallback_input: the input line that carries a total when a file gives only the total (e.g. one "Tax" line).
+# Labels are matched to template rows after dropping bracketed notes, e.g. "(specify nature in column Q)".
 
-version: 0
-status: provisional
+version: 1
+status: gt_layout_from_screenshots
 sign_convention: expenses_positive
 
 line_items:
-  # ---------------------------------------------------------------- P&L
-  - {id: revenue_from_operations, label: "Revenue from operations", statement: pnl, section: income, is_subtotal: false, sign: positive}
-  - {id: other_operating_income, label: "Other operating income", statement: pnl, section: income, is_subtotal: false, sign: positive}
+  # ---------------------------------------------------------------- FSA-PL
+  - {id: revenue_from_operations, label: "Revenue Segment 1", statement: pnl, section: income, is_subtotal: false, sign: positive}
+  - {id: revenue_segment_2, label: "Revenue Segment 2", statement: pnl, section: income, is_subtotal: false, sign: positive}
+  - {id: revenue_segment_3, label: "Revenue Segment 3", statement: pnl, section: income, is_subtotal: false, sign: positive}
   - id: total_operating_revenue
-    label: "Total operating revenue"
+    label: "Total Revenue"
     statement: pnl
     section: income
     is_subtotal: true
-    subtotal_formula: "revenue_from_operations + other_operating_income"
-    sign: positive
+    subtotal_formula: "revenue_from_operations + revenue_segment_2 + revenue_segment_3"
 
-  - {id: cost_of_materials, label: "Cost of materials consumed", statement: pnl, section: operating_expenses, is_subtotal: false, sign: positive}
-  - {id: purchase_of_stock_in_trade, label: "Purchases of stock-in-trade", statement: pnl, section: operating_expenses, is_subtotal: false, sign: positive}
-  - {id: changes_in_inventories, label: "Changes in inventories", statement: pnl, section: operating_expenses, is_subtotal: false, sign: positive}
-  - {id: employee_costs, label: "Employee benefits expense", statement: pnl, section: operating_expenses, is_subtotal: false, sign: positive}
-  - {id: other_expenses, label: "Other expenses", statement: pnl, section: operating_expenses, is_subtotal: false, sign: positive}
+  # Expense detail rows: GT's populated sheet shows only the total (detail rows appear grouped/hidden).
+  - {id: cost_of_materials, label: "Cost of materials consumed", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
+  - {id: purchase_of_stock_in_trade, label: "Purchases of stock-in-trade", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
+  - {id: changes_in_inventories, label: "Changes in inventories", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
+  - {id: employee_costs, label: "Employee benefits expense", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
+  - {id: other_expenses, label: "Other expenses", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
   - id: total_operating_expenses
-    label: "Total operating expenses"
+    label: "Total Expenses excl. Dep and Int."
     statement: pnl
     section: operating_expenses
     is_subtotal: true
+    template_sign: -1
+    fallback_input: other_expenses
     subtotal_formula: "cost_of_materials + purchase_of_stock_in_trade + changes_in_inventories + employee_costs + other_expenses"
-    sign: positive
 
   - id: ebitda
-    label: "EBITDA"
+    label: "EBITDA - Post Ind-As"
     statement: pnl
     section: profit
     is_subtotal: true
     subtotal_formula: "total_operating_revenue - total_operating_expenses"
-    sign: positive
-  - {id: d_and_a, label: "Depreciation and amortisation expense", statement: pnl, section: below_ebitda, is_subtotal: false, sign: positive}
+  - {id: rou_depreciation, label: "ROU Depreciation", statement: pnl, section: d_and_a, is_subtotal: false}
+  - {id: rou_interest, label: "ROU Interest", statement: pnl, section: finance, is_subtotal: false}
+  - id: ebitda_pre_ind_as
+    label: "EBITDA- Pre Ind- As"
+    statement: pnl
+    section: profit
+    is_subtotal: true
+    subtotal_formula: "ebitda - rou_depreciation - rou_interest"
+  - {id: d_and_a, label: "Depreciation on PPE", statement: pnl, section: d_and_a, is_subtotal: false}
+  - {id: amortisation, label: "Amortisation of Intangibles", statement: pnl, section: d_and_a, is_subtotal: false}
   - id: ebit
     label: "EBIT"
     statement: pnl
     section: profit
     is_subtotal: true
-    subtotal_formula: "ebitda - d_and_a"
-    sign: positive
-  - {id: other_income, label: "Other income", statement: pnl, section: below_ebitda, is_subtotal: false, sign: positive}
-  - {id: finance_costs, label: "Finance costs", statement: pnl, section: below_ebitda, is_subtotal: false, sign: positive}
-  - {id: exceptional_items, label: "Exceptional items", statement: pnl, section: below_ebitda, is_subtotal: false, sign: positive}
+    subtotal_formula: "ebitda_pre_ind_as - d_and_a - amortisation"
+  - {id: other_income, label: "Other Income", statement: pnl, section: below_ebitda, is_subtotal: false}
+  - {id: finance_costs, label: "Finance Cost other than ROU", statement: pnl, section: finance, is_subtotal: false}
+  # No row on GT's sheet: kept so the client's PBT still reconciles; the writer lists it as unplaced.
+  - {id: exceptional_items, label: "Exceptional items", statement: pnl, section: below_ebitda, is_subtotal: false}
   - id: pbt
-    label: "Profit before tax"
+    label: "PBT"
     statement: pnl
     section: profit
     is_subtotal: true
     subtotal_formula: "ebit + other_income - finance_costs - exceptional_items"
-    sign: positive
-  - {id: current_tax, label: "Current tax", statement: pnl, section: tax, is_subtotal: false, sign: positive}
-  - {id: deferred_tax_expense, label: "Deferred tax", statement: pnl, section: tax, is_subtotal: false, sign: positive}
+  - {id: current_tax, label: "Current tax", statement: pnl, section: tax, is_subtotal: false}
+  - {id: deferred_tax_credit, label: "DTA", statement: pnl, section: tax_credit, is_subtotal: false}
+  - {id: deferred_tax_expense, label: "DTL", statement: pnl, section: tax, is_subtotal: false}
+  - id: total_tax
+    label: "Total Tax"
+    statement: pnl
+    section: tax
+    is_subtotal: true
+    fallback_input: current_tax
+    subtotal_formula: "current_tax + deferred_tax_expense - deferred_tax_credit"
   - id: pat
-    label: "Profit after tax"
+    label: "PAT"
     statement: pnl
     section: profit
     is_subtotal: true
-    subtotal_formula: "pbt - current_tax - deferred_tax_expense"
-    sign: positive
+    subtotal_formula: "pbt - total_tax"
 
-  # ---------------------------------------------------------------- Balance sheet: assets
-  - {id: ppe, label: "Property, plant and equipment", statement: bs, section: non_current_assets, is_subtotal: false, sign: positive}
-  - {id: cwip, label: "Capital work-in-progress", statement: bs, section: non_current_assets, is_subtotal: false, sign: positive}
-  - {id: right_of_use_assets, label: "Right-of-use assets", statement: bs, section: non_current_assets, is_subtotal: false, sign: positive}
-  - {id: intangible_assets, label: "Intangible assets", statement: bs, section: non_current_assets, is_subtotal: false, sign: positive}
-  - {id: goodwill_existing, label: "Goodwill", statement: bs, section: non_current_assets, is_subtotal: false, sign: positive}
-  - {id: non_current_investments, label: "Non-current investments", statement: bs, section: non_current_assets, is_subtotal: false, sign: positive}
-  - {id: deferred_tax_assets, label: "Deferred tax assets (net)", statement: bs, section: non_current_assets, is_subtotal: false, sign: positive}
-  - {id: long_term_loans_and_advances, label: "Long-term loans and advances", statement: bs, section: non_current_assets, is_subtotal: false, sign: positive}
-  - {id: other_non_current_assets, label: "Other non-current assets", statement: bs, section: non_current_assets, is_subtotal: false, sign: positive}
+  # ---------------------------------------------------------------- FSA -BS: non-current assets
+  - {id: ppe, label: "Property, plant and equipment", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: right_of_use_assets, label: "Right-of-use assets", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: cwip, label: "Capital Work in Progress", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: intangible_assets, label: "Intangible assets", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: goodwill_existing, label: "Goodwill", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: investment_properties, label: "Investment properties (Land & Building)", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: investments_in_associates, label: "Investment in Associates/Subsidiary/JVs", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: non_current_investments, label: "Investment (Mutual Funds/Stocks/FDs/Deposits)", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: loan_receivables_non_current, label: "Loan receivables- Inter-Company/third party", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: deferred_tax_assets, label: "Deferred tax asset (Net)", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: derivative_assets, label: "Derivative assets", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: long_term_loans_and_advances, label: "Long-term Loans and Advances", statement: bs, section: non_current_assets, is_subtotal: false}
+  - {id: other_non_current_assets, label: "Other Non Current Assets", statement: bs, section: non_current_assets, is_subtotal: false}
   - id: total_non_current_assets
-    label: "Total non-current assets"
+    label: "Total Non current Asset"
     statement: bs
     section: non_current_assets
     is_subtotal: true
-    subtotal_formula: "ppe + cwip + right_of_use_assets + intangible_assets + goodwill_existing + non_current_investments + deferred_tax_assets + long_term_loans_and_advances + other_non_current_assets"
-    sign: positive
+    subtotal_formula: "ppe + right_of_use_assets + cwip + intangible_assets + goodwill_existing + investment_properties + investments_in_associates + non_current_investments + loan_receivables_non_current + deferred_tax_assets + derivative_assets + long_term_loans_and_advances + other_non_current_assets"
 
-  - {id: inventories, label: "Inventories", statement: bs, section: current_assets, is_subtotal: false, sign: positive}
-  - {id: trade_receivables, label: "Trade receivables", statement: bs, section: current_assets, is_subtotal: false, sign: positive}
-  - {id: cash_and_cash_equivalents, label: "Cash and cash equivalents", statement: bs, section: current_assets, is_subtotal: false, sign: positive}
-  - {id: other_bank_balances, label: "Bank balances other than cash and cash equivalents", statement: bs, section: current_assets, is_subtotal: false, sign: positive}
-  - {id: current_investments, label: "Current investments", statement: bs, section: current_assets, is_subtotal: false, sign: positive}
-  - {id: short_term_loans_and_advances, label: "Short-term loans and advances", statement: bs, section: current_assets, is_subtotal: false, sign: positive}
-  - {id: other_current_assets, label: "Other current assets", statement: bs, section: current_assets, is_subtotal: false, sign: positive}
+  # ---------------------------------------------------------------- current assets
+  - {id: inventories, label: "Inventories", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: trade_receivables, label: "Trade receivables", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: trade_receivables_intercompany, label: "Trade receivables - Inter-Company", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: short_term_loans_and_advances, label: "Short-term Loans and Advances", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: prepaid_expenses, label: "Prepaid Expenses", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: security_deposits, label: "Security Deposit", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: unbilled_receivables, label: "Unbilled receivables", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: contract_assets, label: "Contract assets", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: current_tax_assets, label: "Current tax assets/Advance Tax", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: other_current_assets, label: "Other current assets", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: cash_and_cash_equivalents, label: "Cash and cash equivalents", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: loan_receivables_current, label: "Loan Receivables- Inter-Company/third party", statement: bs, section: current_assets, is_subtotal: false}
+  - {id: current_investments, label: "Investments", statement: bs, section: current_assets, is_subtotal: false}
   - id: total_current_assets
-    label: "Total current assets"
+    label: "Total Current Assets"
     statement: bs
     section: current_assets
     is_subtotal: true
-    subtotal_formula: "inventories + trade_receivables + cash_and_cash_equivalents + other_bank_balances + current_investments + short_term_loans_and_advances + other_current_assets"
-    sign: positive
+    subtotal_formula: "inventories + trade_receivables + trade_receivables_intercompany + short_term_loans_and_advances + prepaid_expenses + security_deposits + unbilled_receivables + contract_assets + current_tax_assets + other_current_assets + cash_and_cash_equivalents + loan_receivables_current + current_investments"
   - id: total_assets
-    label: "Total assets"
+    label: "Total Asset"
     statement: bs
     section: totals
     is_subtotal: true
     subtotal_formula: "total_non_current_assets + total_current_assets"
-    sign: positive
 
-  # ---------------------------------------------------------------- Balance sheet: equity and liabilities
-  - {id: share_capital, label: "Share capital", statement: bs, section: equity, is_subtotal: false, sign: positive}
-  - {id: reserves_and_surplus, label: "Reserves and surplus", statement: bs, section: equity, is_subtotal: false, sign: positive}
+  # ---------------------------------------------------------------- equity
+  - {id: share_capital, label: "Equity Share capital", statement: bs, section: equity, is_subtotal: false}
+  - {id: reserves_and_surplus, label: "Other Equity", statement: bs, section: equity, is_subtotal: false}
+  - {id: minority_interest, label: "Minority Interest", statement: bs, section: equity, is_subtotal: false}
   - id: total_equity
-    label: "Total equity"
+    label: "Total Equity"
     statement: bs
     section: equity
     is_subtotal: true
-    subtotal_formula: "share_capital + reserves_and_surplus"
-    sign: positive
+    subtotal_formula: "share_capital + reserves_and_surplus + minority_interest"
 
-  - {id: long_term_borrowings, label: "Long-term borrowings", statement: bs, section: non_current_liabilities, is_subtotal: false, sign: positive}
-  - {id: lease_liabilities_non_current, label: "Lease liabilities (non-current)", statement: bs, section: non_current_liabilities, is_subtotal: false, sign: positive}
-  - {id: deferred_tax_liabilities, label: "Deferred tax liabilities (net)", statement: bs, section: non_current_liabilities, is_subtotal: false, sign: positive}
-  - {id: long_term_provisions, label: "Long-term provisions", statement: bs, section: non_current_liabilities, is_subtotal: false, sign: positive}
-  - {id: other_non_current_liabilities, label: "Other non-current liabilities", statement: bs, section: non_current_liabilities, is_subtotal: false, sign: positive}
+  # ---------------------------------------------------------------- non-current liabilities
+  - {id: long_term_borrowings, label: "Long - term loans and borrowings", statement: bs, section: non_current_liabilities, is_subtotal: false}
+  - {id: lease_liabilities_non_current, label: "Lease liabilities", statement: bs, section: non_current_liabilities, is_subtotal: false}
+  - {id: derivative_liabilities_non_current, label: "Derivative liabilities", statement: bs, section: non_current_liabilities, is_subtotal: false}
+  - {id: deferred_tax_liabilities, label: "Deferred tax liabilities", statement: bs, section: non_current_liabilities, is_subtotal: false}
+  - {id: non_current_tax_liabilities, label: "Non-current tax liabilities", statement: bs, section: non_current_liabilities, is_subtotal: false}
+  - {id: other_non_current_liabilities, label: "Other non-current liabilities", statement: bs, section: non_current_liabilities, is_subtotal: false}
+  - {id: long_term_provisions, label: "Provisions", statement: bs, section: non_current_liabilities, is_subtotal: false}
   - id: total_non_current_liabilities
-    label: "Total non-current liabilities"
+    label: "Total Non-Current liabilities"
     statement: bs
     section: non_current_liabilities
     is_subtotal: true
-    subtotal_formula: "long_term_borrowings + lease_liabilities_non_current + deferred_tax_liabilities + long_term_provisions + other_non_current_liabilities"
-    sign: positive
+    subtotal_formula: "long_term_borrowings + lease_liabilities_non_current + derivative_liabilities_non_current + deferred_tax_liabilities + non_current_tax_liabilities + other_non_current_liabilities + long_term_provisions"
 
-  - {id: short_term_borrowings, label: "Short-term borrowings", statement: bs, section: current_liabilities, is_subtotal: false, sign: positive}
-  - {id: lease_liabilities_current, label: "Lease liabilities (current)", statement: bs, section: current_liabilities, is_subtotal: false, sign: positive}
-  - {id: trade_payables, label: "Trade payables", statement: bs, section: current_liabilities, is_subtotal: false, sign: positive}
-  - {id: other_current_liabilities, label: "Other current liabilities", statement: bs, section: current_liabilities, is_subtotal: false, sign: positive}
-  - {id: short_term_provisions, label: "Short-term provisions", statement: bs, section: current_liabilities, is_subtotal: false, sign: positive}
+  # ---------------------------------------------------------------- current liabilities
+  - {id: short_term_borrowings, label: "Loans, borrowings and bank overdrafts", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: lease_liabilities_current, label: "Lease liabilities", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: derivative_liabilities_current, label: "Derivative liabilities", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: intercompany_payables, label: "Inter-Company payable", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: trade_payables, label: "Trade payables", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: accrued_expenses, label: "Accrued Expenses", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: salary_payables, label: "Salary payables", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: unearned_revenues, label: "Unearned revenues", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: current_tax_liabilities, label: "Current tax liabilities/Provision for Income Tax", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: other_current_liabilities, label: "Other current liabilities", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: employee_obligations, label: "Employee obligation", statement: bs, section: current_liabilities, is_subtotal: false}
+  - {id: short_term_provisions, label: "Provisions", statement: bs, section: current_liabilities, is_subtotal: false}
   - id: total_current_liabilities
-    label: "Total current liabilities"
+    label: "Total Current liabilities"
     statement: bs
     section: current_liabilities
     is_subtotal: true
-    subtotal_formula: "short_term_borrowings + lease_liabilities_current + trade_payables + other_current_liabilities + short_term_provisions"
-    sign: positive
+    subtotal_formula: "short_term_borrowings + lease_liabilities_current + derivative_liabilities_current + intercompany_payables + trade_payables + accrued_expenses + salary_payables + unearned_revenues + current_tax_liabilities + other_current_liabilities + employee_obligations + short_term_provisions"
   - id: total_equity_and_liabilities
-    label: "Total equity and liabilities"
+    label: "Total Equity & Liabilities"
     statement: bs
     section: totals
     is_subtotal: true
     subtotal_formula: "total_equity + total_non_current_liabilities + total_current_liabilities"
-    sign: positive

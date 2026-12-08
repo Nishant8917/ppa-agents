@@ -199,7 +199,7 @@ tr:last-child td { border-bottom: 0; }
 .file > .row .name { font-weight: 600; }
 .file .ext { font-family: var(--mono); font-size: 10.5px; font-weight: 700; text-transform: uppercase; padding: 3px 6px;
              border-radius: 5px; color: #fff; background: var(--gt-purple-mid); }
-.file .ext.excel, .file .ext.csv { background: #1D7044; } .file .ext.pdf { background: #B3261E; } .file .ext.word { background: #2B579A; }
+.file .ext.excel, .file .ext.csv { background: #1D7044; } .file .ext.pdf { background: #B3261E; } .file .ext.word { background: #2B579A; } .file .ext.html { background: #8A5A00; }
 .file table { border-top: 1px solid var(--line); }
 .err { color: var(--bad); }
 
@@ -277,3 +277,23 @@ a.kpi:hover { text-decoration: none; transform: translateY(-1px); box-shadow: 0 
 .q-group:first-child { margin-top: 0; }
 .q .text { line-height: 1.55; }
 .layout { grid-template-columns: minmax(0, 1fr) 420px; }
+
+/* ---- step-by-step workspace ---- */
+.hero.slim { padding: 16px 22px; }
+.hero.slim h1 { font-size: 21px; }
+.step { margin: 0 0 26px; }
+.step-hd { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; }
+.step-hd h2 { font-size: 18px; margin: 0; color: var(--gt-dark, #2E1A47); }
+.step-num { width: 30px; height: 30px; border-radius: 50%; background: var(--gt-purple, #4F2D7F); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center; font-weight: 700; flex: none; }
+.step .panel .hd h3 { font-size: 14px; margin: 0; }
+.checklist { list-style: none; padding: 12px 16px; margin: 0 0 12px; background: #fff; border: 1px solid #E4DDF0;
+  border-radius: var(--radius, 10px); }
+.checklist li { padding: 5px 0 5px 28px; position: relative; font-size: 14px; }
+.checklist li::before { position: absolute; left: 0; top: 4px; width: 20px; height: 20px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.checklist li.ok::before { content: "✓"; background: #E3F4E8; color: #1E7B3A; }
+.checklist li.need::before { content: "!"; background: #FDECEA; color: #B3261E; }
+.checklist li.opt::before { content: "–"; background: #F1EEF6; color: #7A6F8A; }
+.step .tabs { margin-top: 14px; }
+.field .hint { display: block; font-size: 12px; font-weight: 400; color: #7A6F8A; margin-top: 4px; line-height: 1.35; }

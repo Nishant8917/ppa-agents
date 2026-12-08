@@ -11,8 +11,9 @@ vet the SPA Reader on real-world drafting. No expected answers are recorded.
 | `SPA_PFSWeb_Dentsu_IndiaDocument.html` | SEC EDGAR exhibit 2.1 | web page |
 | `Share-Subscription-and-Purchase-Agreement-Exe.pdf` | executed SSPA, published online | text PDF, 117 pages |
 | `LLOYDSME_..._Outcome_of_Board_Meeting.pdf` | BSE/NSE Reg. 30 disclosure | board outcome, not an SPA itself |
-| `3.-Share-Purchase-Agreement-July-30-2024-...pdf` | published online | **scanned, no text layer**: needs OCR |
-| `Share_subscription_and_purchase_agreement.pdf` | published online | **scanned, no text layer**: needs OCR |
+| `3.-Share-Purchase-Agreement-July-30-2024-...pdf` | published online | **scanned**: read by OCR |
+| `Share_subscription_and_purchase_agreement.pdf` | published online | **scanned**: read by OCR |
 
-The four web pages (`.htm`/`.html`) are not yet readable by the intake (PDF/DOCX only): open them in a browser
-and "Print → Save as PDF" before uploading, or add HTML support to `ppa/intake`.
+
+The web pages (`.htm`/`.html`) can be uploaded as they are. The two scanned PDFs need OCR
+(`requirements-ocr.txt`, installed by `run.bat` / `run.sh`); the first read takes a few minutes, then it is cached.

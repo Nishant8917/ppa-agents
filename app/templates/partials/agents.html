@@ -3,10 +3,10 @@
   hx-trigger="{% if running %}every 1500ms, {% endif %}agents-changed from:body"
   hx-swap="outerHTML">
   <div class="hd">
-    <h2>Agents</h2>
+    <h3>Agents</h3>
     {% if running %}<span class="pill running">Working… <span class="spin on"></span></span>{% endif %}
     <span class="spacer"></span>
-    <span class="muted small">The two agents are independent: neither needs the other's output.</span>
+    <span class="muted small">Independent of each other: run both, or one at a time.</span>
   </div>
   <div class="bd agent-cards">
     {% for a in board %}

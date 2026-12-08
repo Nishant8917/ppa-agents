@@ -6,6 +6,7 @@ Deterministic passes run first; only leftovers go to the model, in one batch per
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -32,8 +33,10 @@ def normalise_label(label: str) -> str:
 @lru_cache(maxsize=1)
 def synonym_index() -> dict[str, str]:
     idx: dict[str, str] = {}
+    counts = Counter(normalise_label(li.label) for li in fsa.catalog())
     for li in fsa.catalog():
-        idx[normalise_label(li.label)] = li.id
+        if counts[normalise_label(li.label)] == 1:   # GT repeats some labels (e.g. "Lease liabilities")
+            idx[normalise_label(li.label)] = li.id
         idx[normalise_label(li.id.replace("_", " "))] = li.id
     for item_id, words in (config.load_yaml("synonyms").get("synonyms") or {}).items():
         for w in words or []:

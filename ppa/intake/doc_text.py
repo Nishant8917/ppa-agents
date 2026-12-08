@@ -29,12 +29,61 @@ class Passage:
         return ", ".join(bits) or "preamble"
 
 
-def pages_of(path: Path) -> list[tuple[int, str]]:
+class _HTMLText:
+    """Visible text of an HTML filing (e.g. an SEC EDGAR exhibit), one line per block element."""
+    BLOCK = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "td", "center"}
+
+    @classmethod
+    def text(cls, raw: str) -> str:
+        from html.parser import HTMLParser
+
+        class P(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.out, self.skip = [], 0
+
+            def handle_starttag(self, tag, attrs):
+                if tag in ("script", "style", "head"):
+                    self.skip += 1
+                elif tag in cls.BLOCK:
+                    self.out.append("\n")
+
+            def handle_endtag(self, tag):
+                if tag in ("script", "style", "head"):
+                    self.skip = max(0, self.skip - 1)
+                elif tag in cls.BLOCK:
+                    self.out.append("\n")
+
+            def handle_data(self, data):
+                if not self.skip:
+                    self.out.append(data)
+
+        p = P()
+        p.feed(raw)
+        lines = (re.sub(r"[ \t\xa0]+", " ", ln).strip() for ln in "".join(p.out).splitlines())
+        return "\n".join(ln for ln in lines if ln)
+
+
+def read_by_ocr(path: Path) -> bool:
+    """True if this PDF's text came from OCR (for notes and confidence)."""
+    from ppa.intake import ocr
+    return ocr.cache_path(path).exists()
+
+
+def pages_of(path: Path, allow_ocr: bool = True) -> list[tuple[int, str]]:
     ext = path.suffix.lower()
     if ext == ".pdf":
         import pdfplumber
         with pdfplumber.open(str(path)) as pdf:
-            return [(i, page.extract_text() or "") for i, page in enumerate(pdf.pages, 1)]
+            pages = [(i, page.extract_text() or "") for i, page in enumerate(pdf.pages, 1)]
+        from ppa.intake import ocr
+        if allow_ocr and len(full_text(pages).strip()) < ocr.MIN_CHARS and ocr.enabled() and ocr.available():
+            return ocr.ocr_pdf(path)
+        return pages
+    if ext in (".htm", ".html"):
+        text = _HTMLText.text(path.read_text(encoding="utf-8", errors="replace"))
+        chunks = [c for c in re.split(r"\n(?=\s*(?:page\s+)?\d{1,3}\s*\n)", text) if c.strip()] or [text]
+        return [(i, c) for i, c in enumerate(chunks, 1)] if len(chunks) > 1 else [(1, text)]
     if ext == ".docx":
         from docx import Document
         doc = Document(str(path))

@@ -61,7 +61,7 @@ class SpaReaderAgent(Agent):
         notes: list[str] = []
         questions: list[Question] = []
         spas = sorted((f for f in state.files if f.role == "spa"),
-                      key=lambda f: {"pdf": 0, "word": 1}.get(f.kind, 2))
+                      key=lambda f: {"pdf": 0, "word": 1, "html": 2}.get(f.kind, 3))
         f = spas[0]
         if len(spas) > 1:
             notes.append(f"Read {f.original_name}; also tagged as SPA but not read: "
@@ -73,11 +73,19 @@ class SpaReaderAgent(Agent):
             notes.append(f"Could not read {f.original_name}: {type(exc).__name__}: {exc}")
         text = doc_text.full_text(pages)
         if len(text.strip()) < 200:
+            from ppa.intake import ocr
+            fix = ("OCR is switched off (OCR=off in local/.env)." if not ocr.enabled() else
+                   "OCR found no readable text either." if ocr.available() else
+                   "OCR is not installed: run  .venv\\Scripts\\python.exe -m pip install -r requirements-ocr.txt  "
+                   "then run this agent again.")
             questions.append(Question(
                 id=_qid("unreadable", f.name), agent=self.name, field_path="consideration", blocking=True,
-                text=f"{f.original_name} has almost no machine-readable text (scanned?). Upload a text PDF or "
-                     "the Word version."))
+                text=f"{f.original_name} is a scanned PDF with no text layer. {fix} "
+                     "Or upload a text PDF / the Word version."))
             return AgentResult(updates={}, questions=questions, notes=notes)
+        if f.kind == "pdf" and doc_text.read_by_ocr(ctx.upload_dir / f.name):
+            notes.append(f"{f.original_name} is scanned: text read by OCR. Check quotes against the PDF; "
+                         "OCR can misread digits.")
 
         # 2. section search
         ps = doc_text.passages(pages)
@@ -100,7 +108,7 @@ class SpaReaderAgent(Agent):
 
         # other deal documents (funds flow, closing statement): relevant passages only, capped
         docs: list[tuple[str, list]] = [(f.original_name, pages)]
-        for d in (d for d in state.files if d.role == "deal_doc" and d.kind in ("pdf", "word")):
+        for d in (d for d in state.files if d.role == "deal_doc" and d.kind in ("pdf", "word", "html")):
             try:
                 d_pages = doc_text.pages_of(ctx.upload_dir / d.name)
             except Exception as exc:

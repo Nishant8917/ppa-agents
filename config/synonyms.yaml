@@ -1,10 +1,11 @@
 # Generic label variants -> canonical FSA line item id (config/fsa_line_items.yaml).
-# Indian Schedule III / old Indian GAAP and US GAAP wording. Matching is case-insensitive after
-# normalisation (punctuation, "&" vs "and", trailing notes/"(net)" stripped) in intake/mapper.py.
-# Client-specific wording does NOT go here; it goes in local/clients/<client>/mappings.yaml.
+# Indian Schedule III / old Indian GAAP / US GAAP wording, plus GT's own FSA labels (including their
+# spellings). Matching is case-insensitive after normalisation in intake/mapper.py.
+# Client-specific wording does NOT go here; it goes in data/clients/<client>/mappings.yaml.
 
 synonyms:
-  # ------------------------------------------------------------ P&L
+
+  # ------------------------------------------------------------ FSA-PL
   revenue_from_operations:
     - revenue from operations
     - revenue
@@ -17,12 +18,17 @@ synonyms:
     - sale of services
     - income from operations
     - operating revenue
-  other_operating_income:
     - other operating income
     - other operating revenue
     - other operating revenues
     - export incentives
     - scrap sales
+  revenue_segment_2:
+    - revenue segment 2
+    - segment 2 revenue
+  revenue_segment_3:
+    - revenue segment 3
+    - segment 3 revenue
   total_operating_revenue:
     - total operating revenue
     - total revenue from operations
@@ -77,6 +83,8 @@ synonyms:
   total_operating_expenses:
     - total operating expenses
     - total operating costs
+    - total expenses excl dep and int
+    - total expenses excluding depreciation and interest
   ebitda:
     - ebitda
     - operating ebitda
@@ -84,6 +92,21 @@ synonyms:
     - earnings before interest, taxes, depreciation and amortization
     - operating profit before depreciation
     - pbdit
+    - ebitda post ind as
+    - ebitda - post ind-as if actual rental expenses na
+  rou_depreciation:
+    - rou depreciation
+    - depreciation on right-of-use assets
+    - depreciation on right of use assets
+    - amortisation of right-of-use assets
+  rou_interest:
+    - rou interest
+    - interest on lease liabilities
+    - finance cost on lease liabilities
+    - interest expense on lease liabilities
+  ebitda_pre_ind_as:
+    - ebitda pre ind as
+    - ebitda- pre ind- as
   d_and_a:
     - depreciation and amortisation expense
     - depreciation and amortization expense
@@ -92,6 +115,14 @@ synonyms:
     - depreciation
     - amortisation
     - d&a
+    - depreciation on ppe
+    - depreciation on property, plant and equipment
+  amortisation:
+    - amortisation of intangibles
+    - ammortisation of intangibles
+    - amortisation of intangible assets
+    - amortization of intangible assets
+    - amortisation expense
   ebit:
     - ebit
     - operating profit
@@ -111,6 +142,8 @@ synonyms:
     - interest cost
     - borrowing costs
     - financial charges
+    - finance cost other than rou
+    - finance cost other then rou
   exceptional_items:
     - exceptional items
     - extraordinary items
@@ -125,16 +158,29 @@ synonyms:
     - profit before taxation
   current_tax:
     - current tax
+    - tax
+    - taxes
+    - income tax
+    - tax charge
     - current tax expense
     - income tax expense
     - provision for income taxes
     - provision for taxation
     - tax expense
+  deferred_tax_credit:
+    - dta
+    - deferred tax credit
+    - deferred tax income
   deferred_tax_expense:
     - deferred tax
     - deferred tax expense
     - deferred tax charge/(credit)
     - deferred tax charge
+    - dtl
+  total_tax:
+    - total tax
+    - total tax expense
+    - total income tax expense
   pat:
     - profit after tax
     - profit/(loss) for the year
@@ -146,7 +192,7 @@ synonyms:
     - net profit after tax
     - net earnings
 
-  # ------------------------------------------------------------ Balance sheet: assets
+  # ------------------------------------------------------------ FSA -BS: assets
   ppe:
     - property, plant and equipment
     - property plant and equipment
@@ -158,17 +204,17 @@ synonyms:
     - fixed assets net block
     - pp&e
     - property and equipment, net
+  right_of_use_assets:
+    - right-of-use assets
+    - right of use assets
+    - rou assets
+    - operating lease right-of-use assets
   cwip:
     - capital work-in-progress
     - capital work in progress
     - cwip
     - capital wip
     - construction in progress
-  right_of_use_assets:
-    - right-of-use assets
-    - right of use assets
-    - rou assets
-    - operating lease right-of-use assets
   intangible_assets:
     - intangible assets
     - other intangible assets
@@ -177,26 +223,43 @@ synonyms:
   goodwill_existing:
     - goodwill
     - goodwill on consolidation
+  investment_properties:
+    - investment properties
+    - investment property
+  investments_in_associates:
+    - investment in associates
+    - investments in subsidiaries
+    - investment in subsidiaries
+    - investment in joint ventures
+    - investments in associates and joint ventures
   non_current_investments:
     - non-current investments
     - non current investments
     - long-term investments
-    - investments in subsidiaries
+  loan_receivables_non_current:
+    - loans receivable non-current
+    - non-current loans
+    - loans (non-current)
   deferred_tax_assets:
     - deferred tax assets (net)
     - deferred tax assets
     - deferred tax asset
     - deferred income taxes
+  derivative_assets:
+    - derivative assets
+    - derivative financial assets
   long_term_loans_and_advances:
     - long-term loans and advances
     - long term loans and advances
-    - loans (non-current)
     - security deposits
   other_non_current_assets:
     - other non-current assets
     - other non current assets
     - other long-term assets
     - other non-current financial assets
+  total_non_current_assets:
+    - total non-current assets
+    - total non current assets
   inventories:
     - inventories
     - inventory
@@ -211,6 +274,36 @@ synonyms:
     - accounts receivable, net
     - receivables
     - trade debtors
+  trade_receivables_intercompany:
+    - trade receivables inter-company
+    - trade receivables from related parties
+    - receivables from group companies
+  short_term_loans_and_advances:
+    - short-term loans and advances
+    - short term loans and advances
+    - loans and advances
+    - loans (current)
+    - advances recoverable
+  prepaid_expenses:
+    - prepaid expenses
+    - prepayments
+  security_deposits:
+    - security deposit
+    - secutity deposit
+  unbilled_receivables:
+    - unbilled receivables
+    - unbilled revenue
+  contract_assets:
+    - contract assets
+  current_tax_assets:
+    - current tax assets
+    - advance tax
+    - current tax assets (net)
+    - advance income tax
+  other_current_assets:
+    - other current assets
+    - prepaid expenses and other current assets
+    - other current financial assets
   cash_and_cash_equivalents:
     - cash and cash equivalents
     - cash and bank balances
@@ -218,7 +311,6 @@ synonyms:
     - cash & bank
     - cash
     - cash at bank and in hand
-  other_bank_balances:
     - bank balances other than cash and cash equivalents
     - other bank balances
     - fixed deposits
@@ -226,33 +318,20 @@ synonyms:
     - term deposits
     - deposits with banks
     - restricted cash
+  loan_receivables_current:
+    - loans receivable current
+    - current loans
   current_investments:
     - current investments
     - short-term investments
     - marketable securities
     - investments in mutual funds
-  short_term_loans_and_advances:
-    - short-term loans and advances
-    - short term loans and advances
-    - loans and advances
-    - loans (current)
-    - advances recoverable
-  other_current_assets:
-    - other current assets
-    - prepaid expenses
-    - prepaid expenses and other current assets
-    - other current financial assets
-    - unbilled revenue
-    - contract assets
-  total_non_current_assets:
-    - total non-current assets
-    - total non current assets
   total_current_assets:
     - total current assets
   total_assets:
     - total assets
 
-  # ------------------------------------------------------------ Balance sheet: equity and liabilities
+  # ------------------------------------------------------------ FSA -BS: equity and liabilities
   share_capital:
     - share capital
     - equity share capital
@@ -266,6 +345,10 @@ synonyms:
     - reserves
     - additional paid-in capital
     - accumulated deficit
+  minority_interest:
+    - minority interest
+    - non-controlling interest
+    - non-controlling interests
   total_equity:
     - total equity
     - shareholders' funds
@@ -281,26 +364,34 @@ synonyms:
     - term loans
     - secured loans
     - unsecured loans
+    - long-term loans and borrowings
   lease_liabilities_non_current:
     - lease liabilities (non-current)
     - non-current lease liabilities
     - long-term lease liabilities
     - operating lease liabilities, non-current
+  derivative_liabilities_non_current:
+    - non-current derivative liabilities
   deferred_tax_liabilities:
     - deferred tax liabilities (net)
     - deferred tax liabilities
     - deferred tax liability
+  non_current_tax_liabilities:
+    - non-current tax liabilities
+  other_non_current_liabilities:
+    - other non-current liabilities
+    - other long-term liabilities
+    - other long term liabilities
+    - other non-current financial liabilities
   long_term_provisions:
     - long-term provisions
     - long term provisions
     - provisions (non-current)
     - provision for gratuity
     - provision for employee benefits
-  other_non_current_liabilities:
-    - other non-current liabilities
-    - other long-term liabilities
-    - other long term liabilities
-    - other non-current financial liabilities
+  total_non_current_liabilities:
+    - total non-current liabilities
+    - total non current liabilities
   short_term_borrowings:
     - short-term borrowings
     - short term borrowings
@@ -310,10 +401,18 @@ synonyms:
     - bank overdraft
     - current portion of long-term debt
     - current maturities of long-term borrowings
+    - loans, borrowings and bank overdrafts
+    - bank overdrafts
   lease_liabilities_current:
     - lease liabilities (current)
     - current lease liabilities
     - operating lease liabilities, current
+  derivative_liabilities_current:
+    - current derivative liabilities
+  intercompany_payables:
+    - inter-company payable
+    - payables to related parties
+    - due to group companies
   trade_payables:
     - trade payables
     - sundry creditors
@@ -321,23 +420,37 @@ synonyms:
     - accounts payable
     - trade creditors
     - payables
+  accrued_expenses:
+    - accrued expenses
+    - accruals
+    - accrued liabilities
+  salary_payables:
+    - salary payables
+    - salaries payable
+    - employee benefits payable
+  unearned_revenues:
+    - unearned revenue
+    - unearned revenues
+    - deferred revenue
+    - advance from customers
+    - advances from customers
+    - contract liabilities
+  current_tax_liabilities:
+    - current tax liabilities
+    - provision for income tax
+    - provision for tax
+    - current tax liabilities (net)
   other_current_liabilities:
     - other current liabilities
-    - accrued expenses
-    - accrued liabilities
     - other current financial liabilities
     - statutory dues payable
-    - advance from customers
-    - deferred revenue
-    - contract liabilities
+  employee_obligations:
+    - employee obligations
+    - employee benefit obligations
   short_term_provisions:
     - short-term provisions
     - short term provisions
     - provisions (current)
-    - provision for tax
-  total_non_current_liabilities:
-    - total non-current liabilities
-    - total non current liabilities
   total_current_liabilities:
     - total current liabilities
   total_equity_and_liabilities:

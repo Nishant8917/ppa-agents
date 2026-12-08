@@ -2,8 +2,8 @@
 # this shape into local/template_map.yaml and point it at the real GT FSA template.
 template: fixtures/synthetic/fsa_template/FSA_template.xlsx
 fsa:
-  pnl: {sheet: "FSA P&L", label_column: B, period_header_row: 5}
-  bs: {sheet: "FSA BS", label_column: B, period_header_row: 5}
+  pnl: {sheet: "FSA-PL", label_column: B, period_header_row: 10}
+  bs: {sheet: "FSA -BS", label_column: B, period_header_row: 10}
   # row_labels: {fsa_id: "label as written in the template"}  # only where labels differ
 placeholder_style:
   fill: FFF2CC

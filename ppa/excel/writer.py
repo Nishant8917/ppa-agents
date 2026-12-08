@@ -32,7 +32,8 @@ from ppa.state.models import DealState
 NUM_FMT = '#,##0.0;(#,##0.0);"-"'
 HEAD_FILL = PatternFill("solid", fgColor="4F2D7F")
 HEAD_FONT = Font(bold=True, color="FFFFFF")
-SHEET_NAMES = {"pnl": "FSA P&L", "bs": "FSA BS"}
+SHEET_NAMES = {"pnl": "FSA-PL", "bs": "FSA -BS"}     # GT's sheet names
+BAND_FILL = PatternFill("solid", fgColor="000000")      # GT's black header band
 
 
 @dataclass
@@ -106,10 +107,23 @@ def _header_row(ws, spec: dict) -> tuple[int, dict[int, tuple[int, str | None]]]
     return best, best_cols
 
 
+def _label_keys(text: str) -> list[str]:
+    """Ways a template label can match: as written, without bracketed notes ("(specify nature in
+    column Q)"), and the part before a trailing dash note ("ROU Depreciation- to be kept blank ...")."""
+    keys = [mapper.normalise_label(text), mapper.normalise_label(re.sub(r"\([^)]*\)", " ", text))]
+    head = re.split(r"(?<=\w)-\s+|\s+-\s+(?=to\b|if\b)", text, maxsplit=1)[0]
+    keys.append(mapper.normalise_label(head))
+    return [k for i, k in enumerate(keys) if k and k not in keys[:i]]
+
+
 def _row_index(ws, stmt: str, header_row: int, spec: dict) -> dict[str, int]:
-    """fsa id -> row number, by label."""
+    """fsa id -> row number, by label. GT repeats some labels ("Lease liabilities", "Provisions" under
+    both non-current and current liabilities); repeats are assigned top-down in catalogue order."""
     overrides = {mapper.normalise_label(v): k for k, v in (spec.get("row_labels") or {}).items()}
-    labels = {mapper.normalise_label(li.label): li.id for li in fsa.items(stmt)}
+    labels: dict[str, list[str]] = {}
+    for li in fsa.items(stmt):
+        for k in _label_keys(li.label):
+            labels.setdefault(k, []).append(li.id)
     syn = {k: v for k, v in mapper.synonym_index().items() if fsa.by_id()[v].statement == stmt}
     cols = [ord(spec["label_column"].upper()) - 64] if spec.get("label_column") else range(1, 6)
     found: dict[str, int] = {}
@@ -118,53 +132,102 @@ def _row_index(ws, stmt: str, header_row: int, spec: dict) -> dict[str, int]:
             v = ws.cell(row=r, column=c).value
             if not isinstance(v, str):
                 continue
-            n = mapper.normalise_label(v)
-            fid = overrides.get(n) or labels.get(n) or syn.get(n)
-            if fid and fid not in found:
+            fid = None
+            for k in _label_keys(v):
+                cands = [overrides[k]] if k in overrides else labels.get(k) or ([syn[k]] if k in syn else [])
+                fid = next((x for x in cands if x not in found), None)
+                if fid:
+                    break
+            if fid:
                 found[fid] = r
     return found
 
 
 # ----------------------------------------------------------------------------- default template
+# Spacer and heading rows that reproduce GT's FSA row layout (GT's FSA -BS: PPE on row 11, BS Check on 79).
+_BLANK_BEFORE = {"ebitda", "d_and_a", "ebit", "pbt", "pat", "loan_receivables_non_current",
+                 "total_non_current_assets", "inventories", "total_current_assets", "share_capital",
+                 "long_term_borrowings", "total_non_current_liabilities", "short_term_borrowings",
+                 "total_current_liabilities"}
+_HEADING_BEFORE = {"loan_receivables_non_current": "Non-current Asset", "inventories": "Current Assets",
+                   "short_term_borrowings": "Current Liabilities"}
+
+
+def _fy_text(p: str, stmt: str) -> str:
+    year = f"FY 20{p[2:4]}"
+    return year + "\n12 Months" if stmt == "pnl" else year
+
+
 def build_default_template(path: Path, periods: list[str], target: str, unit: str) -> Path:
+    """A blank workbook laid out like GT's FSA-PL / FSA -BS: header band on row 10, labels in column B,
+    actual years from column C, then LTM/YTD columns, then projected years; subtotals are live formulas."""
+    actual = [p for p in periods if not p.endswith("E")]
+    proj = [p for p in periods if p.endswith("E")]
     wb = Workbook()
     wb.remove(wb.active)
+    thin = Font(italic=True, size=8, color="808080")
     for stmt, title in SHEET_NAMES.items():
         ws = wb.create_sheet(title)
         ws["B2"] = target or "Target"
         ws["B2"].font = Font(bold=True, size=13)
         ws["B3"] = "Financial statement analysis: " + ("profit and loss" if stmt == "pnl" else "balance sheet")
         ws["B4"] = units.LABELS.get(unit, unit)
-        ws.cell(row=5, column=2, value="Particulars")
-        for j, p in enumerate(periods):
-            ws.cell(row=5, column=4 + j, value=p)
-        for c in range(2, 4 + len(periods)):
-            ws.cell(row=5, column=c).fill, ws.cell(row=5, column=c).font = HEAD_FILL, HEAD_FONT
+        extra = ["LTM Year\n12 Months", "YTD Year\nMonths"] if stmt == "pnl" else ["YTD BS- Period"]
+        heads = [_fy_text(p, stmt) for p in actual] + extra + [_fy_text(p, stmt) for p in proj]
+        col_of = {p: 3 + i for i, p in enumerate(actual)}
+        col_of.update({p: 3 + len(actual) + len(extra) + i for i, p in enumerate(proj)})
+        ws.cell(row=10, column=2, value="Profit & Loss" if stmt == "pnl" else "Balance Sheet")
+        for j, h in enumerate(heads):
+            ws.cell(row=10, column=3 + j, value=h)
+        last = 2 + len(heads)
+        for c in range(2, last + 1):
+            cell = ws.cell(row=10, column=c)
+            cell.fill, cell.font = BAND_FILL, HEAD_FONT
+            cell.alignment = Alignment(horizontal="center" if c > 2 else "left", vertical="center", wrap_text=True)
+        ws.row_dimensions[10].height = 28
+        for name, cols in (("Actual", [col_of[p] for p in actual]), ("Projected", [col_of[p] for p in proj])):
+            if cols:
+                ws.cell(row=9, column=cols[0], value=name).font = Font(bold=True, italic=True)
+                ws.cell(row=9, column=cols[0]).alignment = Alignment(horizontal="center")
+                if len(cols) > 1:
+                    ws.merge_cells(start_row=9, start_column=cols[0], end_row=9, end_column=cols[-1])
         row_of: dict[str, int] = {}
-        r = 6
+        r = 11
         for li in fsa.items(stmt):
+            if li.id in _BLANK_BEFORE:
+                r += 1
+            if li.id in _HEADING_BEFORE:
+                ws.cell(row=r, column=2, value=_HEADING_BEFORE[li.id]).font = Font(bold=True)
+                if stmt == "bs":
+                    ws.cell(row=r, column=1, value=r - 10).font = thin
+                r += 1
             row_of[li.id] = r
             ws.cell(row=r, column=2, value=li.label)
+            if stmt == "bs":
+                ws.cell(row=r, column=1, value=r - 10).font = thin
             if li.is_subtotal:
                 ws.cell(row=r, column=2).font = Font(bold=True)
-                for j in range(len(periods)):
-                    col = get_column_letter(4 + j)
-                    expr = "".join(("+" if s > 0 else "-") + f"{col}{row_of[t]}" for s, t in li.formula)
-                    cell = ws.cell(row=r, column=4 + j, value="=" + expr.lstrip("+"))
+                for p, c in col_of.items():
+                    col = get_column_letter(c)
+                    expr = "".join(
+                        ("+" if s * li.template_sign * fsa.by_id()[ref].template_sign > 0 else "-") + f"{col}{row_of[ref]}"
+                        for s, ref in li.formula)
+                    cell = ws.cell(row=r, column=c, value="=" + expr.lstrip("+"))
                     cell.font, cell.number_format = Font(bold=True), NUM_FMT
             r += 1
         if stmt == "bs":
-            ws.cell(row=r + 1, column=2, value="Check: total assets − (equity + liabilities)").font = Font(italic=True)
-            for j in range(len(periods)):
-                col = get_column_letter(4 + j)
-                cell = ws.cell(row=r + 1, column=4 + j,
+            r += 1
+            ws.cell(row=r, column=2, value="BS Check").font = Font(italic=True, color="C00000")
+            for p, c in col_of.items():
+                col = get_column_letter(c)
+                cell = ws.cell(row=r, column=c,
                                value=f"={col}{row_of['total_assets']}-{col}{row_of['total_equity_and_liabilities']}")
-                cell.number_format, cell.font = NUM_FMT, Font(italic=True)
+                cell.number_format, cell.font = NUM_FMT, Font(italic=True, color="C00000")
+        ws.column_dimensions["A"].width = 4
         ws.column_dimensions["B"].width = 46
-        ws.column_dimensions["C"].width = 2
-        for j in range(len(periods)):
-            ws.column_dimensions[get_column_letter(4 + j)].width = 12
-        ws.freeze_panes = "D6"
+        for c in range(3, last + 1):
+            ws.column_dimensions[get_column_letter(c)].width = 11
+        ws.freeze_panes = "C11"
     wb.save(path)
     return path
 
@@ -175,6 +238,7 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
     periods = fin.periods_actual + fin.periods_estimate
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tpl = _resolve_template(state, upload_dir)
+    generated = tpl is None
     if tpl is not None:
         shutil.copyfile(tpl, out_path)
         report = WriteReport(template=tpl.name)
@@ -221,7 +285,7 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
                         cell.comment = Comment(prefix + f"no value found for {li.label} {label}.", "PPA")
                         report.placeholders.append(ref)
                     continue
-                cell.value = round(float(v.value), 6)
+                cell.value = round(float(v.value) * li.template_sign, 6)
                 cell.number_format = NUM_FMT
                 report.written += 1
                 src = v.sources[0] if v.sources else None
@@ -236,8 +300,8 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
                     cell.comment = Comment(text[:900], "PPA")
         # pending questions about this statement -> note next to the header
         stmt_q = [q for q in open_q if stmt in q.id or ("check" in q.id and stmt == "pnl")]
-        if stmt_q and hrow:
-            c = ws.cell(row=hrow - 1 if hrow > 1 else hrow, column=4)
+        if stmt_q and hrow and generated:          # never write notes into GT's own template
+            c = ws.cell(row=max(hrow - 3, 1), column=2)
             if c.value is None and not is_formula(c):
                 c.value = f"{len(stmt_q)} open question(s): see the Questions sheet"
                 c.fill, c.font = ph_fill, Font(italic=True)

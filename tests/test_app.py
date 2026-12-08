@@ -64,7 +64,7 @@ def test_full_ui_flow():
     for p in ("files", "mappings", "questions", "workbook", "fsa", "consideration"):
         assert client.get(f"/deals/{deal_id}/panel/{p}").status_code == 200
     assert client.get(f"/deals/{deal_id}/log").status_code == 200
-    assert "Revenue from operations" in client.get(f"/deals/{deal_id}/panel/fsa").text
+    assert "Revenue Segment 1" in client.get(f"/deals/{deal_id}/panel/fsa").text
     assert client.get(f"/deals/{deal_id}/download").status_code == 200
 
 

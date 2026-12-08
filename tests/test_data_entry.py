@@ -20,7 +20,8 @@ def test_minimal_messy_workbook(recorded_llm):
     tables = {t["where"].split(" › ")[1]: t for t in fin.tables}
     assert tables["P&L"]["unit"] == "INR_lakh" and tables["P&L"]["orientation"] == "columns"
     assert tables["Balance Sheet"]["unit"] == "INR" and tables["Balance Sheet"]["orientation"] == "rows"
-    assert fin.historicals["revenue_from_operations"]["FY24A"].value == 1080.0      # 10,800 lakh
+    # GT has no "other operating income" row: scrap sales fold into Revenue Segment 1 (10,800 + 180 lakh)
+    assert fin.historicals["revenue_from_operations"]["FY24A"].value == 1098.0
     assert fin.historicals["trade_receivables"]["FY23A"].value == 185.0             # 185,000,000 ₹
     assert fin.historicals["trade_receivables"]["FY23A"].sources[0].cell            # provenance
     # >= 90% mapped with high/medium confidence
@@ -43,7 +44,8 @@ def test_full_pack_merges_files_and_units(recorded_llm):
     fin = s.financials
     assert fin.periods_actual == ["FY22A", "FY23A", "FY24A"]
     assert fin.periods_estimate == [f"FY{y}E" for y in range(25, 32)]
-    assert abs(fin.projections["revenue_from_operations"]["FY25E"].value - 1231.2) < 1e-6   # ₹ crore -> Mn
+    # ₹ crore -> Mn; other operating income folds into Revenue Segment 1 (GT has no separate row)
+    assert abs(fin.projections["revenue_from_operations"]["FY25E"].value - 1250.9) < 1e-6
     # Excel and PDF agree, so no conflict questions; all checks pass
     assert not [q for q in s.questions if ":conflict:" in q.id]
     assert all(c.status == "pass" for c in fin.checks)

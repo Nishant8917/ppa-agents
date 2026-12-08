@@ -20,24 +20,6 @@
   </div>
 </section>
 
-<div class="section-title"><h2>Try it with synthetic data</h2><span class="pill brand">Fictional company · no client data</span></div>
-<div class="demo-grid">
-  <div class="demo-card">
-    <span class="pill tag">Demo 1</span>
-    <h2>One messy workbook</h2>
-    <p>P&amp;L in ₹ lakh, balance sheet in ₹ with years down the rows, odd labels, a hidden sheet and a planted subtotal error.</p>
-    <form method="post" action="/demo"><input type="hidden" name="kind" value="minimal">
-      <button class="btn" type="submit">Open demo 1</button></form>
-  </div>
-  <div class="demo-card">
-    <span class="pill brand tag">Demo 2 · recommended</span>
-    <h2>Full client pack + SPA</h2>
-    <p>Audited accounts (Excel + PDF), a 7-year plan in ₹ crore, customer list, asset register and the share purchase agreement.</p>
-    <form method="post" action="/demo"><input type="hidden" name="kind" value="full">
-      <button class="btn primary" type="submit">Open demo 2</button></form>
-  </div>
-</div>
-
 <div class="section-title"><h2>Deals</h2>{% if deals %}<span class="pill">{{ deals | length }}</span>{% endif %}</div>
 {% if deals %}
 <div class="cards">
@@ -56,7 +38,7 @@
   {% endfor %}
 </div>
 {% else %}
-<p class="empty">No deals yet. Open a demo above, or create a deal below.</p>
+<p class="empty">No deals yet. Create one below, then upload the case files inside it.</p>
 {% endif %}
 
 <section class="panel" id="new-deal" style="margin-top:22px">
@@ -64,21 +46,29 @@
   <div class="bd">
     <form method="post" action="/deals">
       <div class="form-grid">
-        <label class="field">Deal name *<input type="text" name="name" required placeholder="e.g. Project Alpha"></label>
-        <label class="field">Client (for mapping memory)<input type="text" name="client" placeholder="e.g. client-a"></label>
-        <label class="field">Target<input type="text" name="target"></label>
-        <label class="field">Acquirer<input type="text" name="acquirer"></label>
+        <label class="field">Deal name *<input type="text" name="name" required placeholder="e.g. Case B">
+          <span class="hint">Any label you'll recognise. Shown on the deals list.</span></label>
+        <label class="field">Client (for mapping memory)<input type="text" name="client" placeholder="e.g. case-b">
+          <span class="hint">Short code. Mapping fixes you make are remembered for later deals with the same code.</span></label>
+        <label class="field">Target<input type="text" name="target" placeholder="Company being acquired">
+          <span class="hint">Printed at the top of the FSA sheets.</span></label>
+        <label class="field">Acquirer<input type="text" name="acquirer" placeholder="Buyer">
+          <span class="hint">For reference; the SPA Reader also reads the parties.</span></label>
         <label class="field">Accounting standard
           <select name="standard">
             <option value="INDAS103">Ind AS 103</option><option value="IFRS3">IFRS 3</option><option value="ASC805">ASC 805</option>
-          </select></label>
-        <label class="field">Currency<input type="text" name="currency" value="INR"></label>
+          </select>
+          <span class="hint">Ind AS 103 for Indian targets.</span></label>
+        <label class="field">Currency<input type="text" name="currency" value="INR">
+          <span class="hint">Currency of the client's accounts.</span></label>
         <label class="field">Base unit
           <select name="base_unit">
             <option value="INR_mn">₹ million</option><option value="INR_crore">₹ crore</option>
             <option value="INR_lakh">₹ lakh</option><option value="USD_mn">USD million</option>
-          </select></label>
-        <label class="field">Valuation date<input type="date" name="valuation_date"></label>
+          </select>
+          <span class="hint">Unit the FSA workbook is filled in. Pick the unit GT's FSA uses; client files in other units are converted.</span></label>
+        <label class="field">Valuation date<input type="date" name="valuation_date">
+          <span class="hint">Acquisition/closing date if known. Leave blank: the SPA Reader suggests it.</span></label>
       </div>
       <p style="margin:16px 0 0"><button class="btn primary" type="submit">Create deal</button></p>
     </form>

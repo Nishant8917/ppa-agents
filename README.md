@@ -31,6 +31,12 @@ Coding agent on the laptop: start with `docs/LAPTOP_HANDOFF.md`.
 3. Check model access (one tiny call, prints cost and latency): `.venv\Scripts\python.exe -m ppa.llm.selftest`
 4. Open http://127.0.0.1:8000.
 
+**Scanned PDFs**: `run.bat` also installs optional OCR (`requirements-ocr.txt`). If that fails behind the proxy,
+the app still runs; scanned SPAs then ask for a text version. Turn OCR off with `OCR=off` in `local\.env`.
+
+**Create a deal**: only the name is required. Set *Client* to a short code (mapping fixes are remembered per
+code), *Base unit* to the unit GT's FSA uses, and leave *Valuation date* blank if unknown (the SPA Reader suggests it).
+
 **Vet the two agents**
 1. Warm-up on fictional data: create a deal and upload everything in `fixtures\synthetic\fresh_case\`
    (expected results in its `README.txt`), or use the demo buttons on the home page.

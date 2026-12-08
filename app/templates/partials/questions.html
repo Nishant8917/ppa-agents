@@ -1,8 +1,7 @@
 <section class="panel" id="questions-panel"
   hx-get="/deals/{{ deal.id }}/panel/questions" hx-trigger="agents-done from:body" hx-swap="outerHTML">
-  <div class="hd"><h2>Questions</h2>{% if open_questions | selectattr("blocking") | list %}<span class="pill blocking">{{ open_questions | selectattr("blocking") | list | length }} blocking</span>{% endif %}
+  <div class="hd"><h3>Questions</h3>{% if open_questions | selectattr("blocking") | list %}<span class="pill blocking">{{ open_questions | selectattr("blocking") | list | length }} blocking</span>{% endif %}
     <span class="muted small">{{ open_questions | length }} open · {{ answered_questions | length }} answered</span></div>
-  <p class="muted small" style="margin:10px 18px 0">Each answer is saved and the agent re-runs with it.</p>
   <div class="bd">
     {% for agent, qs in open_questions | groupby("agent") %}
     <div class="q-group">From {{ agent_titles.get(agent, agent) }}</div>

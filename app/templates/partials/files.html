@@ -1,14 +1,14 @@
 <section class="panel" id="files-panel">
-  <div class="hd"><h2>Files</h2><span class="muted small">{{ state.files | length }} uploaded</span></div>
+  <div class="hd"><h3>Files</h3><span class="muted small">{{ state.files | length }} uploaded · check each file's tag</span></div>
   <div class="bd">
     <form id="upload-form" hx-post="/deals/{{ deal.id }}/files" hx-encoding="multipart/form-data"
           hx-target="#files-panel" hx-swap="outerHTML">
       <label class="drop" id="drop">
         <input type="file" name="files" multiple hidden
-               accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx"
+               accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.htm,.html"
                onchange="this.form.requestSubmit()">
         <span class="big">Drop files here, or click to browse <span class="spin"></span></span>
-        Excel, CSV, PDF or Word · financials, business plan, SPA, funds flow, peer exports.
+        Excel, CSV, PDF, Word or HTML · financials, business plan, SPA, funds flow, peer exports.
         Each file is tagged automatically; change the tag if it is wrong.
       </label>
     </form>

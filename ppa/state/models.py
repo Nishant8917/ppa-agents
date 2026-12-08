@@ -83,7 +83,7 @@ class SheetProfile(BaseModel):
 class FileRecord(BaseModel):
     name: str                                   # stored file name under the deal's upload folder
     original_name: str
-    kind: Literal["excel", "csv", "pdf", "word", "other"]
+    kind: Literal["excel", "csv", "pdf", "word", "html", "other"]
     size_bytes: int
     uploaded_at: str = Field(default_factory=now_iso)
     # client_data: financials, projections, customer list, order book, headcount, fixed asset register

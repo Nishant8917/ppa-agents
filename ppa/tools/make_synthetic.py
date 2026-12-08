@@ -11,7 +11,7 @@ deliberately planted error in acme_minimal: the FY23 "Total Expenses" row is ove
   acme_full/     audited financials (₹ Mn, Schedule III layout), audited P&L as a PDF (₹ lakh),
                  7-year business plan (₹ crore), customer revenue list, fixed asset register,
                  and the SPA as PDF and DOCX (cash, deferred, earn-out, escrow, adjustments, non-compete).
-  fsa_template/  a GT-style FSA P&L / FSA BS skeleton with live subtotal formulas, plus the
+  fsa_template/  a GT-style FSA-PL / FSA -BS skeleton with live subtotal formulas, plus the
                  template_map.yaml that points the writer at it.
 """
 from __future__ import annotations
@@ -470,50 +470,21 @@ def write_docx(path: Path, pages: list[list[str]]) -> None:
 
 # ----------------------------------------------------------------------------- GT-style FSA template
 def make_fsa_template(out: Path) -> Path:
-    """A skeleton shaped like a GT FSA sheet: labels in column B, periods in row 5, inputs blank,
-    subtotals as live formulas. Stands in for the real template until it is mapped on the GT laptop."""
-    from openpyxl.utils import get_column_letter
-    from ppa.intake import fsa
-    wb = Workbook()
-    wb.remove(wb.active)
-    periods = ["FY22A", "FY23A", "FY24A", "FY25E", "FY26E", "FY27E", "FY28E", "FY29E", "FY30E", "FY31E"]
-    for stmt, title in (("pnl", "FSA P&L"), ("bs", "FSA BS")):
-        ws = wb.create_sheet(title)
-        ws["B2"] = "[Target name]"
-        ws["B3"] = "Financial statement analysis — " + ("profit and loss" if stmt == "pnl" else "balance sheet")
-        ws["B4"] = "INR Mn"
-        ws.cell(row=5, column=2, value="Particulars").font = Font(bold=True)
-        for j, p in enumerate(periods):
-            ws.cell(row=5, column=4 + j, value=p).font = Font(bold=True)
-        row_of: dict[str, int] = {}
-        r = 6
-        for li in fsa.items(stmt):
-            row_of[li.id] = r
-            ws.cell(row=r, column=2, value=li.label)
-            if li.is_subtotal:
-                ws.cell(row=r, column=2).font = Font(bold=True)
-                for j in range(len(periods)):
-                    col = get_column_letter(4 + j)
-                    expr = "".join(("+" if s > 0 else "-") + f"{col}{row_of[t]}" for s, t in li.formula)
-                    ws.cell(row=r, column=4 + j, value="=" + expr.lstrip("+")).font = Font(bold=True)
-            r += 1
-        if stmt == "bs":
-            ws.cell(row=r + 1, column=2, value="Check: assets - (equity + liabilities)")
-            for j in range(len(periods)):
-                col = get_column_letter(4 + j)
-                ws.cell(row=r + 1, column=4 + j,
-                        value=f"={col}{row_of['total_assets']}-{col}{row_of['total_equity_and_liabilities']}")
-        ws.column_dimensions["B"].width = 48
+    """A blank skeleton laid out like GT's FSA-PL / FSA -BS (header band on row 10, labels in column B,
+    FY2021-FY2025 actuals, LTM/YTD columns, FY2026-FY2035 projections, subtotals as live formulas).
+    Stands in for GT's real template on the dev machine."""
+    from ppa.excel.writer import build_default_template
     out.mkdir(parents=True, exist_ok=True)
     p = out / "FSA_template.xlsx"
-    wb.save(p)
+    periods = [f"FY{y}A" for y in range(21, 26)] + [f"FY{y}E" for y in range(26, 36)]
+    build_default_template(p, periods, "[Target name]", "INR_mn")
     (out / "template_map.yaml").write_text(
         "# Example FSA section of template_map.yaml for the synthetic template. On the GT laptop, copy\n"
         "# this shape into local/template_map.yaml and point it at the real GT FSA template.\n"
         "template: fixtures/synthetic/fsa_template/FSA_template.xlsx\n"
         "fsa:\n"
-        "  pnl: {sheet: \"FSA P&L\", label_column: B, period_header_row: 5}\n"
-        "  bs: {sheet: \"FSA BS\", label_column: B, period_header_row: 5}\n"
+        "  pnl: {sheet: \"FSA-PL\", label_column: B, period_header_row: 10}\n"
+        "  bs: {sheet: \"FSA -BS\", label_column: B, period_header_row: 10}\n"
         "  # row_labels: {fsa_id: \"label as written in the template\"}  # only where labels differ\n"
         "placeholder_style:\n"
         "  fill: FFF2CC\n"

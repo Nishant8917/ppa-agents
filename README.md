@@ -17,6 +17,8 @@ Needs Python 3.11+ (on this Mac: `PYTHON=~/.local/bin/python3.13 ./run.sh`).
 
 ## GT laptop (Windows, Command Prompt)
 
+Coding agent on the laptop: start with `docs/LAPTOP_HANDOFF.md`.
+
 **Get the code** (either way):
 - `git clone <repo url>` (preferred: lets you `git pull` updates and export patches), or
 - on GitHub, **Code → Download ZIP**, then extract it to e.g. `C:\Users\<you>\ppa-agents`.
@@ -52,5 +54,5 @@ regenerates it from the code (one sheet per agent, I/O mapping, external inputs)
 | `ppa/orchestrator/` | dependency graph (from reads/writes) and runner |
 | `ppa/state/` | deal-state models and JSON store under `data/runs/<deal>/` |
 | `ppa/intake/` | profiler, classifier, table extraction, mapper, units, reconciliation, document text |
-| `ppa/tools/` | `agent_tracker`, `make_synthetic`, `make_fresh_case`, `data_guard` |
+| `ppa/tools/` | `structure_dump`, `agent_tracker`, `make_synthetic`, `make_fresh_case`, `data_guard` |
 | `config/` → `local/` | tracked defaults, overridden by the gitignored laptop overlay |

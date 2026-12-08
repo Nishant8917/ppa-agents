@@ -426,6 +426,8 @@ Build in order. Stop after each one and report.
 
 ## 15. Instructions for the session on the GT laptop
 
+**Start with `docs/LAPTOP_HANDOFF.md`**: current build status, this session's scope and exact steps.
+
 Case labels (the real names are known on the GT laptop and never written in tracked files): **Case A** = the completed reference PPA master sheet (output-only); **Case B** = the minimal-inputs case with GT's blank FSA template; **Case C** = the full-client-inputs case.
 
 When this repo is cloned onto the GT laptop and you are running there:

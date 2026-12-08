@@ -1,6 +1,7 @@
 """Pre-commit data guard (CLAUDE.md section 2.1).
 
-Blocks staging of spreadsheet/PDF/Word files outside fixtures/synthetic/, anything under
+Blocks staging of spreadsheet/PDF/Word files outside the allowed folders (synthetic fixtures,
+public SPA filings, the agent tracker), anything under
 local/ or data/, and any staged text containing a term from local/denylist.txt (client, deal
 and person names — one per line; that file is itself gitignored). Run by .githooks/pre-commit; enable with `git config core.hooksPath .githooks`.
 """
@@ -11,7 +12,9 @@ import sys
 from pathlib import Path, PurePosixPath
 
 BLOCKED_EXT = {".xlsx", ".xls", ".xlsm", ".csv", ".pdf", ".docx", ".doc", ".jpeg", ".jpg", ".png"}
-ALLOWED_DATA_PREFIX = "fixtures/synthetic/"
+# Data files may be committed only here: fictional fixtures, publicly filed SPAs, and the agent tracker
+# (structure only, no client data). Everything is still scanned against local/denylist.txt.
+ALLOWED_DATA_PREFIXES = ("fixtures/synthetic/", "fixtures/public_spa/", "docs/tracker/")
 BLOCKED_PREFIXES = ("local/", "data/", "Master SHeet refernce/")
 
 
@@ -21,8 +24,8 @@ def violations(paths: list[str]) -> list[str]:
         p = raw.replace("\\", "/")
         if p.startswith(BLOCKED_PREFIXES):
             bad.append(f"{p}: files under local/ or data/ must never be committed")
-        elif PurePosixPath(p).suffix.lower() in BLOCKED_EXT and not p.startswith(ALLOWED_DATA_PREFIX):
-            bad.append(f"{p}: data files are only allowed under {ALLOWED_DATA_PREFIX}")
+        elif PurePosixPath(p).suffix.lower() in BLOCKED_EXT and not p.startswith(ALLOWED_DATA_PREFIXES):
+            bad.append(f"{p}: data files are only allowed under {', '.join(ALLOWED_DATA_PREFIXES)}")
     return bad
 
 

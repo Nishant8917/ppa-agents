@@ -25,7 +25,7 @@ Users are GT valuation analysts and managers. Reviewers must be able to trace ev
 
 ## 2. Hard constraints (never violate)
 
-1. **No client data in this repo, ever.** Real files live only in `data/` (gitignored) on the GT laptop. Commit only synthetic fixtures under `fixtures/synthetic/`. Add a pre-commit hook that fails if a `.xlsx/.xls/.xlsm/.csv/.pdf/.docx` file is staged outside `fixtures/synthetic/`. Do not paste real client names, numbers or line items into code, tests, prompts or comments.
+1. **No client data in this repo, ever.** Real files live only in `data/` (gitignored) on the GT laptop. Commit only synthetic fixtures under `fixtures/synthetic/`, publicly filed SPAs under `fixtures/public_spa/` (SEC/exchange filings, for testing the SPA reader), and the Agent Tracker under `docs/tracker/`. The pre-commit hook fails if a `.xlsx/.xls/.xlsm/.csv/.pdf/.docx` file is staged outside those folders, and scans every staged file against `local/denylist.txt`. Do not paste real client names, numbers or line items into code, tests, prompts or comments.
 2. **Two environments.** The system is built on a dev machine (Linux/macOS) and runs on a **GT Windows laptop** that may have a proxy, no admin rights, no Docker and no Node. Therefore:
    - Use pure Python 3.11+ with pinned versions in `requirements.txt`. Use no packages that need a compiler on Windows.
    - **No Node build step.** The UI is FastAPI + Jinja2 templates + HTMX (vendored JS file, no CDN).

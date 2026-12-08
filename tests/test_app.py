@@ -93,6 +93,8 @@ def test_unknown_deal_404():
 
 def test_data_guard():
     assert violations(["fixtures/synthetic/acme/x.xlsx", "ppa/x.py"]) == []
+    assert violations(["fixtures/public_spa/a.pdf", "docs/tracker/t.xlsx"]) == []
+    assert violations(["docs/a.pdf"])
     assert len(violations(["client.xlsx", "local/.env", "data/runs/x.json", "docs\\spa.pdf"])) == 4
 
 

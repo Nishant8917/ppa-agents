@@ -47,6 +47,7 @@ def _reported(path):
     ws.append(["Revenue from operations", 1105, 1210])
     ws.append(["Other expenses", 352, 385])          # includes travel
     ws.append(["Depreciation and amortisation expenses", 49.5, 50.5])
+    ws.append(["Profit before tax", 703.5, 774])
     wb.save(path)
     return path
 
@@ -146,3 +147,39 @@ def test_a_plan_lines_note_breakdown_is_dropped_with_it(tmp_path, mapping_llm):
     h = s.financials.historicals
     assert h["other_expenses"]["FY25A"].value == 352                   # the accounts only
     assert not [r for r in s.financials.master_rows if "(Note 5)" in r["label"] and "FY25A" in r["values"]]
+
+
+def test_a_partial_actual_table_does_not_switch_off_the_plan(tmp_path, mapping_llm):
+    """A revenue split with actual years is not a reported statement: the plan's costs stay."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Revenue split"
+    ws.append(["Example Co revenue by product (INR crore)"])
+    ws.append([None, "FY24", "FY25"])
+    ws.append(["Product A", 600, 650])
+    ws.append(["Product B", 400, 450])
+    ws.append(["Revenue from operations", 1000, 1100])
+    wb.save(tmp_path / "split.xlsx")
+    store.create_deal(DealMeta(id="ps", name="Example", base_unit="INR_crore"))
+    add_local_file("ps", _plan(tmp_path / "Example_plan.xlsx"))
+    add_local_file("ps", tmp_path / "split.xlsx")
+    s = runner.run_agent("ps", "data_entry")
+    assert s.financials.historicals["other_expenses"]["FY25A"].value == 330
+
+
+def test_a_statement_in_unusual_wording_is_still_read(tmp_path, mapping_llm):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sheet1"
+    ws.append(["Example Inc (USD in millions)"])
+    ws.append([None, "FY24", "FY25"])
+    for row in (["Total revenues", 100, 120], ["Cost of revenues", 40, 45], ["Sales and marketing", 10, 12],
+                ["General and administrative", 8, 9], ["Research and development", 6, 7],
+                ["Income from operations", 36, 47], ["Other income (expense), net", 1, 1],
+                ["Provision for income taxes", 9, 12], ["Net income", 28, 36]):
+        ws.append(row)
+    wb.save(tmp_path / "us.xlsx")
+    store.create_deal(DealMeta(id="us", name="Example", base_unit="USD_mn"))
+    add_local_file("us", tmp_path / "us.xlsx")
+    s = runner.run_agent("us", "data_entry")
+    assert not any("Not read as a financial statement" in n for n in s.agents["data_entry"].notes)

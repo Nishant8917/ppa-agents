@@ -97,6 +97,8 @@ class DataEntryAgent(Agent):
             if digest:
                 seen_hashes[digest] = f.original_name
             overrides = {s.name: s.classification for s in f.sheets if s.classification_overridden}
+            # the analyst set the sheet to 'Other': not a financial statement, so it is not read at all
+            overrides.update({n: "ignore" for n, c in overrides.items() if c == "other"})
             overrides.update({s.name: "ignore" for s in f.sheets
                               if answers.get(_qid("classify", f.name, s.name), "").startswith("No")})
             try:
@@ -109,6 +111,7 @@ class DataEntryAgent(Agent):
         note_tables = [t for t in tables if t.classification == "notes"]
         segment_tables = [t for t in tables if t.classification == "segments"]
         tables = [t for t in tables if t.classification in ("pnl", "bs", "projections", "other", "cashflow")]
+        tables = self._drop_non_statements(tables, notes, mapper.load_client_memory(state.deal.client))
         tables, scenario_tables = self._pick_scenario(tables, answers, questions, notes)
         tables = self._drop_duplicate_statements(tables, {t.file for t in note_tables}, notes)
         fin_tables = [t for t in tables if t.classification != "cashflow"]
@@ -348,6 +351,27 @@ class DataEntryAgent(Agent):
                 f"{k.replace('_', ' ')} ({n})" for k, n in found.items()) + ".")
         return AgentResult(updates={"financials": fin, "mapping_log": decisions, "supporting": supporting},
                            questions=questions, notes=notes)
+
+    # ------------------------------------------------------------------ what counts as a statement
+    @staticmethod
+    def _drop_non_statements(tables, notes, memory: dict | None = None) -> list:
+        """A table the classifier could not place ('other': no statement wording in its name or lines) feeds
+        the FSA only if its content is statement lines: at least half of its line rows are known FSA lines
+        by synonym or close match. A customer summary, a headcount table or a list of entities is not, and
+        its rows would otherwise go to the model and could land on revenue. Decided from the rows, in code."""
+        out = []
+        for t in tables:
+            if t.classification != "other":
+                out.append(t)
+                continue
+            lines = [r for r in t.rows if not (reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label))]
+            known = sum(1 for r in lines if mapper.deterministic_match(r.label, None, memory or {}) is not None)
+            if lines and known * 2 >= len(lines):
+                out.append(t)
+            else:
+                notes.append(f"Not read as a financial statement: {t.where} ({known} of {len(lines)} lines are "
+                             "P&L or balance sheet lines). Set its type in the file panel to include it.")
+        return out
 
     # ------------------------------------------------------------------ reported statements vs plan
     @staticmethod

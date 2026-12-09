@@ -74,3 +74,50 @@ def test_reported_years_take_no_plan_figures(tmp_path, mapping_llm):
     # Master Data carries no plan row for a reported year
     travel = next(r for r in fin.master_rows if r["label"] == "Travel expenses" and r["role"] == "input")
     assert set(travel["values"]) == {"FY24A", "FY27E"}
+
+
+def _with_summary(path):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "P&L"
+    ws.append(["Example Co statement of profit and loss (INR crore)"])
+    ws.append([None, "FY24", "FY25"])
+    ws.append(["Revenue from operations", 1000, 1100])
+    ws.append(["Other expenses", 300, 330])
+    ws.append(["Employee benefit expenses", 400, 420])
+    sm = wb.create_sheet("Summary")
+    sm.append(["Top accounts (INR crore)"])
+    sm.append([None, "FY24", "FY25"])
+    for i, (a, b) in enumerate([(400, 420), (350, 380), (250, 300)], 1):
+        sm.append([f"Account {chr(64 + i)}", a, b])
+    sm.append(["Total", 1000, 1100])
+    wb.save(path)
+    return path
+
+
+def test_a_sheet_that_is_not_a_statement_does_not_feed_the_fsa(tmp_path, mapping_llm):
+    store.create_deal(DealMeta(id="ns", name="Example", base_unit="INR_crore"))
+    add_local_file("ns", _with_summary(tmp_path / "Example.xlsx"))
+    s = runner.run_agent("ns", "data_entry")
+    h = s.financials.historicals
+    assert h["revenue_from_operations"]["FY25A"].value == 1100
+    assert not [k for k in h if k.startswith("revenue_segment")]
+    assert not any(m.source_label.startswith("Account ") for m in s.mapping_log)
+    assert any("Not read as a financial statement" in n and "Summary" in n for n in s.agents["data_entry"].notes)
+
+
+def test_analyst_setting_a_sheet_to_other_wins(tmp_path, mapping_llm):
+    store.create_deal(DealMeta(id="ov", name="Example", base_unit="INR_crore"))
+    add_local_file("ov", _with_summary(tmp_path / "Example.xlsx"))
+    with store.edit("ov") as st:
+        f = st.files[0]
+        for sh in f.sheets:
+            if sh.name == "Summary":          # what the file panel does when 'Other' is chosen
+                sh.classification, sh.classification_overridden = "pnl", True
+    s = runner.run_agent("ov", "data_entry")
+    assert any(m.source_label.startswith("Account ") for m in s.mapping_log)   # the analyst's choice is read
+    with store.edit("ov") as st:
+        next(sh for sh in st.files[0].sheets if sh.name == "Summary").classification = "other"
+    s = runner.run_agent("ov", "data_entry")
+    assert not any(m.source_label.startswith("Account ") for m in s.mapping_log)
+    assert not [k for k in s.financials.historicals if k.startswith("revenue_segment")]

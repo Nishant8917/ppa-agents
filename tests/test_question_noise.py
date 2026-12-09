@@ -101,3 +101,22 @@ def test_grand_total_adds_the_totals_before_it():
     grid[-1] = ["Total equity and liabilities", 200, 230]          # a real gap is still caught
     t = extract_grid(grid, "f.xlsx", "BS", None, lambda r, c: f"{chr(65 + c)}{r + 1}")
     assert [c.period for c in reconcile.source_arithmetic(t, abs_tol=0.5) if c.status == "fail"] == ["FY25A"]
+
+
+def test_two_statements_of_one_document_that_disagree_are_still_asked(tmp_path, no_model_needed):
+    consolidated = [l.replace("Revenue from operations 1,000 900", "Revenue from operations 1,200 1,000")
+                    .replace("Total income 1,050 940", "Total income 1,250 1,040")
+                    .replace("Profit before tax 200 190", "Profit before tax 400 290") for l in PL]
+    p = tmp_path / "annual_report.pdf"
+    write_pdf(p, [PL, consolidated])
+    store.create_deal(DealMeta(id="sc", name="Example", base_unit="INR_crore"))
+    add_local_file("sc", p)
+    s = runner.run_agent("sc", "data_entry")
+    assert any(q.id.startswith("data_entry:conflict:revenue_from_operations") for q in s.questions)
+
+
+def test_a_sentence_mentioning_an_amount_is_not_a_unit_caption():
+    from ppa.intake.tables import _is_unit_caption
+    assert _is_unit_caption("(In Rs. crore, except per share data)")
+    assert _is_unit_caption("Amounts in INR lakh")
+    assert not _is_unit_caption("In the opinion of management, an amount of Rs. 2 crore is recoverable.")

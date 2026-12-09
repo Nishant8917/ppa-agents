@@ -285,8 +285,17 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
 _UNIT_CAPTION = re.compile(r"^\s*\(?\s*(?:in|amounts?|all (?:amounts|figures)|figures|rs\.?|inr|₹|usd)\b", re.I)
 
 
+def _is_unit_caption(line: str) -> bool:
+    """'(In Rs. crore)', 'Amounts in INR lakh', 'Rs. in crore': a short caption naming a unit, not a
+    sentence that mentions an amount ('In the opinion of management, Rs. 2 crore is recoverable')."""
+    t = line.strip()
+    if not detect_unit([t]) or len(t) > 60 or re.search(r"\d", t.replace("'000", "")):
+        return False
+    return t.startswith("(") or (bool(_UNIT_CAPTION.match(t)) and len(t.split()) <= 6)
+
+
 def _unit_from_document(tables: list[SourceTable]) -> None:
-    """A table with no unit of its own (a note page, a sheet without a caption) takes the unit its document
+    """A PDF page with no unit of its own (a note page) takes the unit its document
     states for its statements, when they all state the same one. A table that states a different unit
     keeps its own; only a table with no unit in a document with none is left for the analyst."""
     stated = {t.unit for t in tables if t.unit and t.classification in ("pnl", "bs", "cashflow", "projections")}
@@ -294,7 +303,8 @@ def _unit_from_document(tables: list[SourceTable]) -> None:
         return
     unit = stated.pop()
     for t in tables:
-        if t.unit is None:
+        # pages of one PDF report share its unit; a spreadsheet tab without a caption is asked about
+        if t.unit is None and t.page is not None:
             t.unit, t.unit_evidence = unit, "same unit as the statements in this file"
 
 
@@ -409,8 +419,7 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             unit_line = next((l for l in lines[:header_idx + 2] if detect_unit([l])), None)
             if unit is None:
                 # a unit caption printed further down the page ("(In Rs. crore)" above a later table)
-                unit_line = next((l for l in lines if len(l) <= 90 and _UNIT_CAPTION.match(l) and detect_unit([l])),
-                                 None)
+                unit_line = next((l for l in lines if _is_unit_caption(l)), None)
                 unit = detect_unit([unit_line]) if unit_line else None
             rows, heading, sub = [], "", ""
             seg_at = None                      # index in rows where a segment-wise block starts

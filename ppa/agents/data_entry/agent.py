@@ -359,9 +359,10 @@ class DataEntryAgent(Agent):
     @staticmethod
     def _one_figure_per_document(by_table, statement_groups, fid, period, picks) -> list:
         """Groups of entries for one FSA line and year, one per source table, most detailed first. Tables of
-        the same document never conflict with each other: where they disagree (a statement line and one
-        line of its note, a note page read as a table) the statement page wins and no question is asked.
-        Disagreement between different files is left for the conflict question."""
+        the same document never conflict with each other when only one of them is a statement: where they
+        disagree (a statement line and one line of its note, a note page read as a table) the statement page
+        wins and no question is asked. Two statements of one document that disagree (standalone and
+        consolidated, management and audited sheets) and different files are left for the conflict question."""
         by_file: dict[str, list] = defaultdict(list)
         for key, g in by_table.items():
             by_file[g[0][1].file].append((key, g))
@@ -369,9 +370,10 @@ class DataEntryAgent(Agent):
         for file, gs in by_file.items():
             gs.sort(key=lambda kg: -len(kg[1]))
             totals = [sum(e[0] for e in g) for _, g in gs]
-            if len(gs) > 1 and not all(reconcile.close(totals[0], x) for x in totals[1:]):
-                stmt = [g for k, g in gs if k in statement_groups]
-                out.append(stmt[0] if stmt else gs[0][1])
+            stmt = [g for k, g in gs if k in statement_groups]
+            if len(gs) > 1 and len(stmt) == 1 and not all(reconcile.close(totals[0], x) for x in totals[1:]):
+                # exactly one of them is a statement: the others are its notes or schedules
+                out.append(stmt[0])
                 picks.append(f"{fsa.by_id()[fid].label} {period}")
             else:
                 out.extend(g for _, g in gs)

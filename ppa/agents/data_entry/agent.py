@@ -97,6 +97,8 @@ class DataEntryAgent(Agent):
             if digest:
                 seen_hashes[digest] = f.original_name
             overrides = {s.name: s.classification for s in f.sheets if s.classification_overridden}
+            # the analyst set the sheet to 'Other': not a financial statement, so it is not read at all
+            overrides.update({n: "ignore" for n, c in overrides.items() if c == "other"})
             overrides.update({s.name: "ignore" for s in f.sheets
                               if answers.get(_qid("classify", f.name, s.name), "").startswith("No")})
             try:
@@ -109,6 +111,7 @@ class DataEntryAgent(Agent):
         note_tables = [t for t in tables if t.classification == "notes"]
         segment_tables = [t for t in tables if t.classification == "segments"]
         tables = [t for t in tables if t.classification in ("pnl", "bs", "projections", "other", "cashflow")]
+        tables = self._drop_non_statements(tables, notes, mapper.load_client_memory(state.deal.client))
         tables, scenario_tables = self._pick_scenario(tables, answers, questions, notes)
         tables = self._drop_duplicate_statements(tables, {t.file for t in note_tables}, notes)
         fin_tables = [t for t in tables if t.classification != "cashflow"]
@@ -210,6 +213,8 @@ class DataEntryAgent(Agent):
                 if not any(period in raw_inputs.get(ref, {}) for _, ref in li.formula):
                     raw_inputs[li.fallback_input][period].extend(entries)
                     pushed.add((li.fallback_input, period))
+
+        self._reported_beats_plan(fin_tables, raw_inputs, notes, row_map)
 
         # A plan often carries the current year as both "Actual" (P&L) and a plain year (balance sheet).
         # A year that is actual anywhere is actual everywhere: an E figure for it is relabelled A when that
@@ -346,6 +351,73 @@ class DataEntryAgent(Agent):
                 f"{k.replace('_', ' ')} ({n})" for k, n in found.items()) + ".")
         return AgentResult(updates={"financials": fin, "mapping_log": decisions, "supporting": supporting},
                            questions=questions, notes=notes)
+
+    # ------------------------------------------------------------------ what counts as a statement
+    @staticmethod
+    def _drop_non_statements(tables, notes, memory: dict | None = None) -> list:
+        """A table the classifier could not place ('other': no statement wording in its name or lines) feeds
+        the FSA only if its content is statement lines: at least a quarter of its line rows are known FSA lines
+        by synonym or close match. A customer summary, a headcount table or a list of entities is not, and
+        its rows would otherwise go to the model and could land on revenue. Decided from the rows, in code."""
+        out = []
+        for t in tables:
+            if t.classification != "other":
+                out.append(t)
+                continue
+            lines = [r for r in t.rows if not (reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label))]
+            known = sum(1 for r in lines if mapper.deterministic_match(r.label, None, memory or {}) is not None)
+            # a quarter is enough: statement wording outside the synonyms (US GAAP, Ind AS) still goes to the
+            # model; a list of customers, entities or employees has no statement line at all
+            if lines and known * 4 >= len(lines):
+                out.append(t)
+            else:
+                notes.append(f"Not read as a financial statement: {t.where} ({known} of {len(lines)} lines are "
+                             "P&L or balance sheet lines). Set its type in the file panel to include it.")
+        return out
+
+    # ------------------------------------------------------------------ reported statements vs plan
+    @staticmethod
+    def _reported_beats_plan(fin_tables, raw_inputs, notes, row_map=None) -> None:
+        """A plan's columns for a year that a reported statement also covers never feed that year.
+        A reported statement is a P&L or balance sheet table with only actual years (audited accounts);
+        a plan table mixes actuals and projections. The plan's own 'actual' or estimate column for such
+        a year is dropped for that statement, line by line, even where the plan uses a different line
+        (travel shown separately in the plan, inside other expenses in the accounts): otherwise both are
+        counted. Years the reported statements do not cover (older actuals, projections) keep the plan."""
+        # a whole statement, not a part of one (a revenue split): it carries the statement's bottom line
+        ends = {"pnl": {"pbt", "pat"}, "bs": {"total_assets", "total_equity_and_liabilities"}}
+        row_map = row_map or {}
+
+        def whole(t) -> bool:
+            return any((d := row_map.get(r.key)) and d.fsa_id in ends[t.classification] for r in t.rows)
+        reported = {(t.classification, p[2:4]) for t in fin_tables
+                    if t.classification in ("pnl", "bs") and t.periods and not any(p.endswith("E") for p in t.periods)
+                    and whole(t) for p in t.periods}
+        plan_tables = [t for t in fin_tables if any(p.endswith("E") for p in t.periods)
+                       and any(p.endswith("A") for p in t.periods) or t.classification == "projections"]
+        plan_rows = {r.key for t in plan_tables for r in t.rows}
+        plan_groups = {f"{t.file}|{t.sheet or t.page}" for t in plan_tables}    # a plan line's note breakdown
+        if not reported or not plan_rows:
+            return
+        dropped: dict[str, set[str]] = defaultdict(set)
+        by_id = fsa.by_id()
+        for fid, per in raw_inputs.items():
+            stmt = by_id[fid].statement if fid in by_id else None
+            for p in list(per):
+                if (stmt, p[2:4]) not in reported:
+                    continue
+                keep = [e for e in per[p] if getattr(e[3], "key", None) not in plan_rows
+                        and getattr(e[3], "group", None) not in plan_groups]
+                if len(keep) < len(per[p]):
+                    dropped[stmt].add(f"FY{p[2:4]}")
+                    if keep:
+                        per[p] = keep
+                    else:
+                        del per[p]
+        for stmt, years in sorted(dropped.items()):
+            notes.append(f"Plan figures for {', '.join(sorted(years))} not used in the "
+                         f"{'P&L' if stmt == 'pnl' else 'balance sheet'}: the reported statements cover "
+                         f"{'that year' if len(years) == 1 else 'those years'}.")
 
     # ------------------------------------------------------------------ Master Data sheet
     @staticmethod

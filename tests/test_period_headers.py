@@ -82,3 +82,24 @@ def test_a_statement_page_mentioning_plant_is_not_a_plan(tmp_path):
                    "Capital work-in-progress 60 50", "Total non-current assets 2,060 1,950"]])
     t = tables_from_file(p, p.name)[0][0]
     assert t.periods == ["FY26A", "FY25A"]
+
+
+def test_projections_land_in_their_own_year_when_the_plan_skips_one():
+    """Actuals FY22–FY25, plan from FY27 (no FY26): GT's header chain puts FY27 in the 2027 column and
+    leaves 2026 empty, rather than sliding FY27 into the first projection column."""
+    from pathlib import Path
+    from openpyxl import load_workbook
+    from ppa.excel import writer
+    tpl = Path(__file__).resolve().parents[1] / "templates" / "GT_FSA_Template.xlsx"
+    ws = next(s for s in load_workbook(tpl).worksheets if s.title.replace(" ", "").upper().startswith("FSA-PL"))
+    hrow = 10
+    report = writer.WriteReport(template=tpl.name)
+    blocks: dict = {}
+    cols = writer._period_columns(ws, hrow, ["FY22A", "FY23A", "FY24A", "FY25A"],
+                                  ["FY27E", "FY28E", "FY29E", "FY30E", "FY31E"], report, blocks)
+    first = ws.cell(row=hrow, column=min(blocks["actual"])).value
+    year_of = {c: first + i for i, c in enumerate(blocks["actual"])}
+    last = year_of[max(blocks["actual"])]
+    year_of.update({c: last + 1 + i for i, c in enumerate(blocks["projected"])})
+    assert {p: year_of[c] for p, c in cols.items()} == {f"FY{y % 100}{'A' if y < 2026 else 'E'}": y
+                                                         for y in (2022, 2023, 2024, 2025, 2027, 2028, 2029, 2030, 2031)}

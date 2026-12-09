@@ -709,6 +709,10 @@ class DataEntryAgent(Agent):
             if prev in row.values:
                 if abs(abs(v) - abs(row.values[prev])) > 0.5:
                     return False
+                # an opening balance differs from the year's own closing; a part that did not change (a
+                # term loan at 100 both years) equals it, and is a breakdown line, not an opening balance
+                if prev in first and abs(abs(first[prev]) - abs(row.values[prev])) <= 0.5:
+                    return False
                 hits += 1
         return hits > 0 and any(v for v in first.values())
 

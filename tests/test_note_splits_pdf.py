@@ -124,3 +124,46 @@ def test_a_note_that_does_not_add_up_keeps_the_face_line(tmp_path, kept_on_face_
     h = s.financials.historicals
     assert h["other_non_current_assets"]["FY26A"].value == 300
     assert all(c.status == "pass" for c in s.financials.checks if c.id.startswith("bal:"))
+
+
+def test_a_contents_page_does_not_turn_the_statements_into_notes(tmp_path):
+    contents = ["Example Limited", "Contents", "Balance Sheet 2", "Notes to the standalone financial statements 6"]
+    face = ["Example Limited", "CIN: X00000XX0000XXX000000", "Registered office: 1 Example Road, Example City",
+            "Phone: 000 000 0000", "Email: info at example", "Balance Sheet as at",
+            "(In Rs. crore)", "Particulars March 31, 2026 March 31, 2025",
+            "Property, plant and equipment 2,000 1,900", "Trade receivables 1,000 900", "Total assets 3,000 2,800"]
+    p = tmp_path / "accounts.pdf"
+    write_pdf(p, [contents, face])
+    assert [t.classification for t in tables_from_file(p, p.name)[0]] == ["bs"]
+
+
+def test_a_line_is_not_a_subtotal_by_coincidence(tmp_path):
+    from ppa.intake.tables import SourceRow, SourceTable
+    def t(rows):
+        tab = SourceTable(file="f", sheet="Notes", page=None, orientation="columns", unit=None, unit_evidence=None,
+                          periods=["FY26A", "FY25A"])
+        tab.rows = [SourceRow(key=f"k{i}", label=lab, values={"FY26A": a, "FY25A": b}, cells={},
+                              heading="9 Other assets") for i, (lab, a, b) in enumerate(rows)]
+        return tab
+    # 0.45 + 0.05 is not 0.40 at two decimals; 120 + 0 is not a subtotal of one line
+    for rows in ([("Prepaid expenses", 0.45, 0.30), ("Advances to employees", 0.05, 0.10),
+                  ("Export incentives", 0.40, 0.25), ("Government balances", 3.10, 2.80), ("Total", 4.00, 3.45)],
+                 [("Security deposits", 120, 100), ("Interest accrued", 0, 0), ("Unbilled revenue", 120, 90),
+                  ("Total", 240, 190)]):
+        blocks = notes.blocks([t(rows)])
+        assert len(blocks) == 1 and len(blocks[0].lines) == len(rows) - 1
+
+
+def test_a_breakdown_with_an_unchanged_first_line_is_not_a_movement_schedule():
+    from ppa.agents.data_entry.agent import DataEntryAgent
+    from ppa.intake.tables import SourceRow
+    face = SourceRow(key="f", label="Borrowings", values={"FY26A": 150, "FY25A": 100}, cells={})
+    blk = notes.NoteBlock(table=None, heading="7 Borrowings", number="7", title="Borrowings", lines=[
+        SourceRow(key="a", label="Term loan", values={"FY26A": 100, "FY25A": 100}, cells={}),
+        SourceRow(key="b", label="Loan from a related party", values={"FY26A": 50, "FY25A": 0}, cells={})])
+    assert not DataEntryAgent._is_movement_schedule(blk, face)
+    roll = notes.NoteBlock(table=None, heading="5 CWIP", number="5", title="CWIP", lines=[
+        SourceRow(key="o", label="Opening", values={"FY26A": 50, "FY25A": 40}, cells={}),
+        SourceRow(key="d", label="Additions", values={"FY26A": 10, "FY25A": 10}, cells={})])
+    assert DataEntryAgent._is_movement_schedule(roll, SourceRow(key="c", label="CWIP",
+                                                                values={"FY26A": 60, "FY25A": 50}, cells={}))

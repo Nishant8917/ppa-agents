@@ -384,8 +384,13 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                     header_idx, periods = i, found
             # a page that opens the notes often has no table of its own (an overview, accounting policies):
             # it still starts the notes, so this is decided before skipping pages without a year header
-            statement_page = any(_PDF_TITLE.match(l) for l in lines[:5])
-            if any(_PDF_NOTES_PAGE.search(l) for l in lines[:8]) and not statement_page:
+            # a statement's title may sit under the company's name, CIN and address; on a page with a table it
+            # must come before the column header
+            top = lines[:(header_idx + 1) if header_idx is not None else 5][:12]
+            statement_page = any(_PDF_TITLE.match(l) for l in top)
+            # "Notes to the financial statements" as a heading; a contents line ends with its page number
+            notes_head = any(_PDF_NOTES_PAGE.search(l) and not re.search(r"\s\d{1,3}\s*$", l) for l in lines[:8])
+            if notes_head and not statement_page:
                 in_notes = True                # every later page of the file is notes, until a statement
             elif statement_page and header_idx is not None:
                 in_notes = False

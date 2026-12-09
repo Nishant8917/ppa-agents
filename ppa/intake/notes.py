@@ -73,26 +73,44 @@ def blocks(tables: list[SourceTable]) -> list[NoteBlock]:
     return [b for b in out if len(b.lines) >= 2 and (b.number or b.title)]
 
 
-def _adds_up(lines: list[SourceRow], total: SourceRow) -> bool:
+def _rounding(rows: list[SourceRow]) -> float:
+    """Half a unit of the last decimal the figures are printed to (0.5 for whole numbers, 0.005 for two
+    decimals): the most a correctly added total can differ from its lines."""
+    places = 0
+    for r in rows:
+        for v in r.values.values():
+            if v is not None:
+                txt = f"{abs(v):.6f}".rstrip("0")
+                places = max(places, len(txt.split(".")[1]) if "." in txt else 0)
+    return 0.5 * 10 ** -min(places, 6)
+
+
+def _adds_up(lines: list[SourceRow], total: SourceRow, strict: bool = False) -> bool:
+    """The lines add up to the total in every year it has. Labelled totals get rounding per line (a
+    total of rounded lines can be off by a unit or two); an unlabelled row is taken for a total only when
+    it is exact to its printed precision and at least two of the lines it closes are not zero."""
     ps = [p for p, v in total.values.items() if v is not None]
     if not ps or not lines:
         return False
+    tol = _rounding(lines + [total]) * (1 if strict else max(1, len(lines)))
     for p in ps:
         vals = [r.values.get(p) for r in lines]
-        if any(v is None for v in vals) or abs(sum(vals) - total.values[p]) > 0.5 + 1e-9 * abs(total.values[p]):
+        if any(v is None for v in vals) or abs(sum(vals) - total.values[p]) > tol + 1e-9 * abs(total.values[p]):
             return False
+    if strict and not any(sum(1 for r in lines if r.values.get(p)) >= 2 for p in ps):
+        return False
     return True
 
 
 def _split_at_totals(t: SourceTable, rows: list[SourceRow], num, title) -> list[NoteBlock]:
-    if rows and not any(TOTAL_LABEL.match(r.label) for r in rows) and len(rows) >= 3 and _adds_up(rows[:-1], rows[-1]):
+    if rows and not any(TOTAL_LABEL.match(r.label) for r in rows) and len(rows) >= 3 and _adds_up(rows[:-1], rows[-1], True):
         return [NoteBlock(table=t, heading=rows[0].heading, number=num, title=title, lines=rows[:-1], total=rows[-1])]
     done: list[NoteBlock] = []           # closed breakdowns not yet inside a larger total, most recent last
     found: list[NoteBlock] = []          # every breakdown, the parts of a larger total included
     cur: list[SourceRow] = []
     for row in rows:
         # a total is a row labelled so, or one that equals the sum of the lines since the last total
-        if not TOTAL_LABEL.match(row.label) and not (len(cur) >= 2 and _adds_up(cur, row)):
+        if not TOTAL_LABEL.match(row.label) and not (len(cur) >= 2 and _adds_up(cur, row, strict=True)):
             cur.append(row)
             continue
         lines = None
@@ -136,6 +154,11 @@ def link(face_tables: list[SourceTable], note_blocks: list[NoteBlock]) -> dict[s
             cands = [b for b in cands if b.total] or cands     # the note's main table ends in its total
             same_file = [b for b in cands if b.table.file == t.file]   # a note explains its own document
             if not same_file:
+                # notes filed separately from the statements: only a note whose total is this very amount
+                equal = [b for b in cands if _same_amount(b, row)]
+                if equal:
+                    out[row.key] = equal[0]
+                    used.add(id(equal[0]))
                 continue
             equal = [b for b in same_file if _same_amount(b, row)]
             if equal:

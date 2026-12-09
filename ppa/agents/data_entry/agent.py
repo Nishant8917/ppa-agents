@@ -46,6 +46,8 @@ def _map_qid(label: str, statement: str | None) -> str:
 def _qualified(row: SourceRow) -> str | None:
     """'Borrowings' under a 'Non-current liabilities' heading -> 'long term borrowings'."""
     h = (row.heading or "").lower()
+    if not re.search(r"current|long[\s-]?term|short[\s-]?term", h):
+        h = (getattr(row, "section", "") or "").lower()     # 'Financial assets' under 'Non-current assets'
     if re.search(r"non[\s-]?current|long[\s-]?term", h):
         return f"long term {row.label}"
     if re.search(r"\bcurrent\b|short[\s-]?term", h):
@@ -211,6 +213,8 @@ class DataEntryAgent(Agent):
                     raw_inputs[li.fallback_input][period].extend(entries)
                     pushed.add((li.fallback_input, period))
 
+        self._lease_lines_counted_once(raw_inputs, notes)
+
         # A plan often carries the current year as both "Actual" (P&L) and a plain year (balance sheet).
         # A year that is actual anywhere is actual everywhere: an E figure for it is relabelled A when that
         # line has no A figure, and dropped when it does.
@@ -346,6 +350,45 @@ class DataEntryAgent(Agent):
                 f"{k.replace('_', ' ')} ({n})" for k, n in found.items()) + ".")
         return AgentResult(updates={"financials": fin, "mapping_log": decisions, "supporting": supporting},
                            questions=questions, notes=notes)
+
+    # ------------------------------------------------------------------ lease lines
+    LEASE_PAIRS = (("rou_interest", "finance_costs"), ("rou_depreciation", "d_and_a"))
+
+    @classmethod
+    def _lease_lines_counted_once(cls, raw_inputs, notes) -> None:
+        """GT's FSA deducts ROU interest and ROU depreciation on their own rows, and finance cost and
+        depreciation on theirs. When the lease figure comes from another table (a lease note page) than the
+        statement's single finance cost / depreciation line, that line already includes it: left alone, the
+        lease amount is deducted twice. The statement line is then reduced by the lease figure, as a separate
+        Master Data row; never below zero, and not when the statement shows the lease amount on its own line."""
+        def group(e):
+            return getattr(e[3], "group", None) or f"{e[1].file}|{e[1].sheet or e[1].page}"
+        adjusted = []
+        for lease_id, main_id in cls.LEASE_PAIRS:
+            for p, lease in list(raw_inputs.get(lease_id, {}).items()):
+                main = raw_inputs.get(main_id, {}).get(p)
+                if not main or not lease:
+                    continue
+                main_groups, lease_groups = {group(e) for e in main}, {group(e) for e in lease}
+                if main_groups & lease_groups or len(main) != 1:
+                    continue          # same table (shown separately), or the statement line is already split
+                if p.endswith("E") or {e[1].file for e in lease} != {main[0][1].file}:
+                    continue          # a plan's interest may exclude leases; a lease note explains its own report
+                if re.search(r"\b(other than|excluding|excl\.?|net of)\b", main[0][3].label, re.I):
+                    continue          # the statement line already leaves leases out
+                amount = sum(e[0] for e in lease)
+                if amount <= 0 or amount > main[0][0]:
+                    continue
+                row = main[0][3]
+                adj = SourceRow(key=f"{row.key}|less:{lease_id}",
+                                label=f"Less: {fsa.by_id()[lease_id].label} shown on its own row",
+                                values={p: -amount}, cells={}, heading=row.heading)
+                adj.group = group(main[0])
+                raw_inputs[main_id][p].append((-amount, lease[0][1], main[0][2], adj))
+                adjusted.append(f"{fsa.by_id()[main_id].label} {p}")
+        if adjusted:
+            notes.append("Lease amounts from the lease note are already inside the statement line; taken out of "
+                         + ", ".join(adjusted) + " so they are deducted once.")
 
     # ------------------------------------------------------------------ Master Data sheet
     @staticmethod
@@ -721,6 +764,15 @@ class DataEntryAgent(Agent):
             counts: dict[str, int] = defaultdict(int)
             for r in t.rows:
                 counts[mapper.normalise_label(r.label)] += 1
+            # rows under an 'Exceptional item(s)' heading, up to the first total or profit line after it
+            exceptional, open_, last_heading = set(), False, None
+            for r in t.rows:
+                if r.heading != last_heading:
+                    last_heading, open_ = r.heading, bool(re.search(r"\bexceptional\b", r.heading or "", re.I))
+                if reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label):
+                    open_ = False
+                elif open_:
+                    exceptional.add(r.key)
             for row in t.rows:
                 # The same label twice in one table ("Borrowings" under non-current and current
                 # liabilities) is decided by its heading, never by the bare label.
@@ -743,6 +795,10 @@ class DataEntryAgent(Agent):
                         decisions.append(d)
                         continue
                 m = mapper.deterministic_match(label_key, hint, memory) if label_key else None
+                if m is None and hint in ("pnl", None) and row.key in exceptional:
+                    # a line printed under the statement's 'Exceptional item(s)' heading is that exceptional item
+                    m = mapper.Match("exceptional_items", "synonym", "high",
+                                     f"Listed under '{row.heading}' on the statement.")
                 if m and dup:
                     m.reasoning = f"'{row.label}' under '{row.heading}': {m.reasoning}"
                 if m is None and reconcile.TOTAL_LABEL.match(row.label):
@@ -750,18 +806,45 @@ class DataEntryAgent(Agent):
                                      "Client total with no identical FSA subtotal: used only to check the "
                                      "client's arithmetic, never as an input.")
                 if m:
-                    d = self._decision(row, t, m.fsa_id, m.method, m.confidence, m.reasoning, hint)
+                    d = self._keep_section(row, self._decision(row, t, m.fsa_id, m.method, m.confidence,
+                                                               m.reasoning, hint))
                     row_map[row.key] = d
                     decisions.append(d)
                 else:
                     pending.append(row)
             if pending:
                 for row, (fid, conf, why, method) in zip(pending, self._llm_map(ctx, t, pending, notes, state)):
-                    d = self._decision(row, t, fid, method, conf, why, hint)
+                    d = self._keep_section(row, self._decision(row, t, fid, method, conf, why, hint))
                     row_map[row.key] = d
                     decisions.append(d)
         mapper.save_client_memory(state.deal.client, learned)
         return decisions, row_map
+
+    @staticmethod
+    def _keep_section(row: SourceRow, d: MappingDecision) -> MappingDecision:
+        """A balance sheet line printed under a non-current heading stays non-current (and a current one
+        current), whatever its label matched: 'Income tax assets (net)' under 'Non-current assets' is not the
+        current tax asset. When the matched FSA line sits on the other side, the line goes to that side's
+        'other' row, and the reasoning says why."""
+        li = fsa.by_id().get(d.fsa_id or "")
+        sec = (getattr(row, "section", "") or "").lower()
+        if li is None or li.is_subtotal or li.statement != "bs" or not sec:
+            return d
+        non_current = bool(re.search(r"non[\s-]?current|long[\s-]?term", sec))
+        side = "assets" if li.section.endswith("assets") else ("liabilities" if li.section.endswith("liabilities") else None)
+        if side is None or li.section.startswith("non_current") == non_current:
+            return d
+        target = {("assets", True): "other_non_current_assets", ("assets", False): "other_current_assets",
+                  ("liabilities", True): "other_non_current_liabilities",
+                  ("liabilities", False): "other_current_liabilities"}[(side, non_current)]
+        # the same line on the right side, when GT has one ('long term investments')
+        twin = mapper.deterministic_match(("long term " if non_current else "short term ") + row.label, "bs", {})
+        if twin and twin.fsa_id in fsa.by_id() and fsa.by_id()[twin.fsa_id].section ==                 f"{'non_' if non_current else ''}current_{side}":
+            target = twin.fsa_id
+        d.fsa_id = target
+        d.reasoning = (f"Under '{row.section}' on the statement, so kept on {fsa.by_id()[target].label} "
+                       f"rather than {li.label}. " + (d.reasoning or ""))
+        return d
 
     def _decision(self, row: SourceRow, t: SourceTable, fid, method, conf, why, hint) -> MappingDecision:
         li = fsa.by_id().get(fid or "")
@@ -786,7 +869,11 @@ class DataEntryAgent(Agent):
         lines = []
         for i, r in enumerate(rows, 1):
             vals = ", ".join(f"{p}={v:,.1f}" for p, v in list(r.values.items())[:3])
-            lines.append(f"#{i} | {r.label} | heading: {r.heading or '—'} | before: {r.prev_label or '—'} | "
+            head = r.heading or "—"
+            sec = getattr(r, "section", "")
+            if sec and sec != r.heading:
+                head = f"{sec} › {head}"
+            lines.append(f"#{i} | {r.label} | heading: {head} | before: {r.prev_label or '—'} | "
                          f"after: {r.next_label or '—'} | {vals}")
         content = (f"Table: {t.where} (looks like: {t.classification}; periods {', '.join(t.periods)})\n\n"
                    + (f"{context}\n\n" if context else "") +

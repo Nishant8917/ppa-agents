@@ -22,8 +22,9 @@ DERIVED_LABEL = re.compile(r"(%|(?<!gross )(?<!contribution )\bmargin\b|\bgrowth
 NOTE_REF = re.compile(r"\(?\s*(?:refer\s+)?note\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2})?)\s*\)?", re.I)
 NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
 # a column for part of a year (a quarter, a half, nine months, year-to-date): not a full-year period
-PARTIAL_YEAR = re.compile(r"\b(?:q[1-4]|[1-4]q|h[12]|[1-9]m|1[01]m|ytd|qtd|mtd|ltm|ttm|quarter|half[- ]year|"
-                          r"(?:[1-9]|1[01])\s*months?)(?:\b|(?=fy))", re.I)
+PARTIAL_YEAR = re.compile(r"\b(?:q[1-4]|[1-4]q|h[12]|[12]h|(?:[1-9]|1[01])m(?=\s*(?:fy|\d|ended|$))|ytd|qtd|mtd|ltm|"
+                          r"ttm|quarter|half[- ]year|(?:[1-9]|1[01]|one|two|three|four|five|six|seven|eight|nine|"
+                          r"ten|eleven)[\s-]*months?)(?:\b|(?=fy))", re.I)
 KIND_CELL = re.compile(r"^\s*\(?(actuals?|audited|reported|a|projected|projections?|proj|forecast|budget|"
                        r"estimated?|e|p|f|plan)\)?\s*$", re.I)
 
@@ -324,7 +325,8 @@ def _spread_merged_labels(ws, grid: list[list[Any]]) -> tuple[list[list[Any]], i
 
 def _unit_from_sheet_name(t: SourceTable) -> None:
     """No unit caption in the sheet itself: the sheet's name often carries it ('BS (INR Cr)')."""
-    if t.unit is None and t.sheet:
+    # only a name that states a currency or a bracketed unit: 'CR Analysis' is not in crore
+    if t.unit is None and t.sheet and re.search(r"\(|\b(?:inr|rs\.?|usd|rupees?)\b|₹|\$", t.sheet, re.I):
         u = detect_unit([t.sheet])
         if u:
             t.unit, t.unit_evidence = u, f"sheet name '{t.sheet}'"
@@ -343,8 +345,11 @@ def _kinds_from_sibling_sheets(tables: list[SourceTable]) -> None:
     if set(marked.values()) != {"A", "E"}:      # the workbook must mark both, or there is nothing to copy
         return
     last_actual = max((y for y, k in marked.items() if k == "A"), default=None)
+    plan_years = {y for y, k in marked.items() if k == "E"}
     for t in tables:
-        if t.kinds_stated:
+        # only a sheet that runs over the plan's projection years is part of the plan (a plan balance sheet);
+        # an audited sheet for a few years is not, even when its last year is past the plan's last actual
+        if t.kinds_stated or not plan_years <= {int(p[2:4]) for p in t.periods}:
             continue
         relabel = {}
         for p in t.periods:

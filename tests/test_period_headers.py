@@ -103,3 +103,32 @@ def test_projections_land_in_their_own_year_when_the_plan_skips_one():
     year_of.update({c: last + 1 + i for i, c in enumerate(blocks["projected"])})
     assert {p: year_of[c] for p, c in cols.items()} == {f"FY{y % 100}{'A' if y < 2026 else 'E'}": y
                                                          for y in (2022, 2023, 2024, 2025, 2027, 2028, 2029, 2030, 2031)}
+
+
+def test_partial_year_wording_and_a_company_called_3m():
+    from ppa.intake.tables import PARTIAL_YEAR
+    for partial in ("Nine months ended 31.12.2024", "Six months ended Sep-24", "1H FY25", "9M FY26", "Q3FY25"):
+        assert PARTIAL_YEAR.search(partial), partial
+    for full in ("FY24 (3M Co)", "FY2025", "Year ended March 31, 2025", "31-03-2024"):
+        assert not PARTIAL_YEAR.search(full), full
+
+
+def test_an_audited_sheet_in_a_plan_workbook_keeps_its_actual_years(tmp_path):
+    wb = Workbook()
+    a = wb.active
+    a.title = "Plan"
+    a.append([None, "FY24A", "FY25E", "FY26E"])
+    a.append(["Revenue from operations", 1, 2, 3])
+    a.append(["Other expenses", 1, 1, 1])
+    b = wb.create_sheet("Audited P&L")
+    b.append([None, datetime(2025, 3, 31), datetime(2024, 3, 31)])
+    b.append(["Revenue from operations", 2, 1])
+    b.append(["Other expenses", 1, 1])
+    c = wb.create_sheet("CR Analysis")
+    c.append([None, "FY24", "FY25"])
+    c.append(["Revenue from operations", 2, 1])
+    c.append(["Other expenses", 1, 1])
+    wb.save(tmp_path / "x.xlsx")
+    tables, _ = tables_from_file(tmp_path / "x.xlsx", "x.xlsx")
+    assert next(t for t in tables if t.sheet == "Audited P&L").periods == ["FY25A", "FY24A"]
+    assert next(t for t in tables if t.sheet == "CR Analysis").unit is None

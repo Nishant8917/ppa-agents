@@ -3,7 +3,8 @@
 Template choice, first match wins:
   1. a file the analyst uploaded and tagged "GT template"
   2. `template:` in template_map.yaml (config/ with the local/ overlay)
-  3. a generated GT-style FSA P&L / FSA BS with live subtotal formulas (demo / no template yet)
+  3. GT's blank template in data/templates/, else the copy committed in templates/
+  4. a generated GT-style FSA P&L / FSA BS with live subtotal formulas (demo / no template yet)
 
 Rules: GT's template is the authority. Only input cells are written: rows are found by label
 (template_map `row_labels` override > catalog label > synonyms), columns by period header. A
@@ -70,6 +71,9 @@ def is_formula(cell) -> bool:
 
 
 # ----------------------------------------------------------------------------- template discovery
+REPO_TEMPLATES = config.ROOT / "templates"     # GT's blank template, committed with GT's approval
+
+
 def template_map() -> dict:
     return config.load_yaml("template_map")
 
@@ -86,12 +90,13 @@ def _resolve_template(state: DealState, upload_dir: Path) -> Path | None:
             p = (base / t) if not Path(t).is_absolute() else Path(t)
             if p.exists():
                 return p
-    # no template configured: GT's template dropped into data/templates/ is used automatically
-    tdir = config.DATA_DIR / "templates"
-    if tdir.is_dir():
-        for p in sorted(tdir.glob("*.xls[xm]")):
-            if not p.name.startswith("~$"):
-                return p
+    # no template configured: GT's template dropped into data/templates/ is used automatically,
+    # else the blank GT template committed in templates/ (cleaned with ppa.tools.sanitize_template)
+    for tdir in (config.DATA_DIR / "templates", REPO_TEMPLATES):
+        if tdir.is_dir():
+            for p in sorted(tdir.glob("*.xls[xm]")):
+                if not p.name.startswith("~$"):
+                    return p
     return None
 
 

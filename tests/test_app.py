@@ -90,7 +90,7 @@ def test_unknown_deal_404():
 
 def test_data_guard():
     assert violations(["fixtures/synthetic/acme/x.xlsx", "ppa/x.py"]) == []
-    assert violations(["fixtures/public_spa/a.pdf", "docs/tracker/t.xlsx"]) == []
+    assert violations(["fixtures/public_spa/a.pdf", "docs/tracker/t.xlsx", "templates/t.xlsx"]) == []
     assert violations(["docs/a.pdf"])
     assert len(violations(["client.xlsx", "local/.env", "data/runs/x.json", "docs\\spa.pdf"])) == 4
 
@@ -98,3 +98,15 @@ def test_data_guard():
 def test_denylist_hits_are_case_insensitive_and_do_not_echo_the_term():
     hits = denylist_hits("CLAUDE.md", "run the ACME Widgets case", ["acme widgets", "other co"])
     assert len(hits) == 1 and "acme" not in hits[0].lower()
+
+
+def test_denylist_matches_whole_words_and_scans_inside_office_files():
+    import io
+    import zipfile
+    from ppa.tools.data_guard import blob_text
+    assert denylist_hits("t.xlsx", '<c r="ACME12"/>', ["acme"]) == []      # cell address, not a name
+    assert denylist_hits("t.xlsx", "path D:\\Clients\\Acme Ltd\\x", ["acme"])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/workbook.xml", "<definedName>Acme Ltd model</definedName>")
+    assert denylist_hits("t.xlsx", blob_text(buf.getvalue()), ["acme"])

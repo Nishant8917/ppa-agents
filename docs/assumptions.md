@@ -134,3 +134,12 @@ formula outside that scope keeps no stored result rather than a guessed one.
   for a total in the year(s) where that total differs from its lines, no question is asked. The FSA keeps
   the total built from the lines (before the one-off); Master Data lists the difference, worked out from the
   client's two figures, with the note quoted.
+
+## GT's blank FSA template in the repo (9 Dec 2026)
+
+GT approved committing its blank FSA template. It lives in `templates/GT_FSA_Template.xlsx` and is used when no
+template is uploaded and none is in `data/templates/`. The file as received carried hidden traces of older
+engagements (85 external workbook links, ~3,600 stale named ranges, a SharePoint path, author name), none used by
+any cell. `python -m ppa.tools.sanitize_template` removes them by editing the package XML only; sheets, cells,
+formulas and styles are unchanged (verified cell by cell, and a real-case rerun gives identical figures).
+Any future template version must go through the same tool before it is committed.

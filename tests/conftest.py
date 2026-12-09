@@ -18,6 +18,8 @@ def tmp_data_dir(tmp_path, monkeypatch):
     real client mapping memory, and the model defaults to a mock (never a paid call)."""
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(config, "LOCAL_DIR", tmp_path / "local")
+    from ppa.excel import writer
+    monkeypatch.setattr(writer, "REPO_TEMPLATES", tmp_path / "templates")   # tests opt in explicitly
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     return tmp_path / "data"
 

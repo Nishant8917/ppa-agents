@@ -40,8 +40,8 @@ code), *Base unit* to the unit GT's FSA uses, and leave *Valuation date* blank i
 **Vet the two agents**
 1. Warm-up on fictional data: create a deal and upload everything in `fixtures\synthetic\fresh_case\`
    (expected results in its `README.txt`), or use the demo buttons on the home page.
-2. Real case: create a deal, upload the client files **and GT's blank FSA template** (tag it "GT template"),
-   plus the SPA (tag "SPA"). Click **Run all agents**, answer the questions, download the workbook and compare it
+2. Real case: create a deal, upload the client files, plus the SPA (tag "SPA"). GT's blank FSA template is in
+   `templates\` and is used automatically (uploading a file tagged "GT template" overrides it). Click **Run all agents**, answer the questions, download the workbook and compare it
    with GT's filled version.
 3. Real files stay under `data\` (gitignored). Note what is wrong; mapping fixes saved in the UI are remembered
    per client.
@@ -51,10 +51,23 @@ code), *Base unit* to the unit GT's FSA uses, and leave *Valuation date* blank i
 **Agent Tracker workbook**: `.venv\Scripts\python.exe -m ppa.tools.agent_tracker --out data\Agent_Tracker.xlsx`
 regenerates it from the code (one sheet per agent, I/O mapping, external inputs).
 
+## Testing a new company (any machine)
+
+1. `git clone https://github.com/Nishant8917/ppa-agents.git` (or `git pull`), then `git config core.hooksPath .githooks`.
+2. Copy `.env.example` to `local/.env`. Model access, one of: Claude Code installed and signed in
+   (`LLM_PROVIDER=claude_code`), or `LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`. With `mock` there is no
+   model: lines the synonym list can't place become questions.
+3. Start: `./run.sh` (Mac/Linux) or `run.bat` (Windows), open http://127.0.0.1:8000.
+4. New deal → name, currency, base unit (e.g. INR lakh) → upload the company's statements (Excel or PDF annual
+   report) and any projections / business plan → **Run** Data Entry → answer questions → download `output.xlsx`.
+5. Check: FSA P&L / FSA BS figures and years, the BS check row ≈ 0, the Master Data tab's sources, projections in
+   the projection columns. Report issues by FSA line and year; keep client files under `data/` and out of the repo.
+
 ## Where things live
 
 | Path | What |
 |---|---|
+| `templates/` | GT's blank FSA template (committed with GT's approval; cleaned by `ppa.tools.sanitize_template`) |
 | `app/` | FastAPI + Jinja2 + vendored HTMX UI |
 | `ppa/agents/` | eleven agents (`specs.py` = responsibilities/inputs/outputs; `data_entry`, `spa_reader` built) |
 | `ppa/orchestrator/` | dependency graph (from reads/writes) and runner |

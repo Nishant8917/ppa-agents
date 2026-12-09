@@ -14,6 +14,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import re
+import uuid
 from collections import defaultdict
 from pathlib import Path
 
@@ -80,6 +81,7 @@ class DataEntryAgent(Agent):
         answers = {q.id: q.answer for q in state.questions if q.answer}
         questions: list[Question] = []
         notes: list[str] = []
+        self._model_calls, self._model_failures = 0, []     # (where, error) per failed mapping call
 
         # 1. tables
         tables: list[SourceTable] = []
@@ -344,8 +346,32 @@ class DataEntryAgent(Agent):
         if found:
             notes.append("Supporting schedules found: " + ", ".join(
                 f"{k.replace('_', ' ')} ({n})" for k, n in found.items()) + ".")
+        if self._model_failures:
+            return self._stopped_on_model_failure(ctx, fin, decisions, supporting, questions, notes)
         return AgentResult(updates={"financials": fin, "mapping_log": decisions, "supporting": supporting},
                            questions=questions, notes=notes)
+
+    def _stopped_on_model_failure(self, ctx, fin, decisions, supporting, questions, notes) -> AgentResult:
+        """A mapping call that failed (usage limit, authentication, network) leaves rows unmapped, so every
+        total built from them is wrong while looking finished. The run stops here: no FSA figures (so no
+        workbook is written from them), one blocking question, and the reason in the notes. Unit questions
+        are kept (they do not depend on the model); questions raised from the incomplete mapping are not."""
+        n_fail, n_calls = len(self._model_failures), self._model_calls
+        reason = self._model_failures[0][1]
+        stop = (f"Stopped: the model could not be reached for {n_fail} of {n_calls} mapping call(s) "
+                f"(first error: {reason}). No FSA figures were written. Re-run once the model is available.")
+        empty = Financials(unit=fin.unit, tables=fin.tables, periods_actual=fin.periods_actual,
+                           periods_estimate=fin.periods_estimate)
+        kept = [q for q in questions if q.id.startswith(_qid("unit"))]
+        kept.append(Question(
+            # a new id every run, so an answer given while the model was still down never unblocks a later run
+            id=_qid("model_unavailable", uuid.uuid4().hex[:8]), agent=self.name, field_path="financials", blocking=True,
+            text=(f"The model could not be reached for {n_fail} of {n_calls} mapping call(s) ({reason}). "
+                  "Rows it would have mapped are unmapped, so the statements would not add up. Data entry has "
+                  "stopped without writing figures. Re-run once the model is available."),
+            options=["Re-run now"]))
+        return AgentResult(updates={"financials": empty, "mapping_log": decisions, "supporting": supporting},
+                           questions=kept, notes=[stop] + notes)
 
     # ------------------------------------------------------------------ Master Data sheet
     @staticmethod
@@ -795,6 +821,7 @@ class DataEntryAgent(Agent):
                      "low", "Not matched by synonyms; model unavailable.", "none") for r in rows]
         if ctx.llm is None:
             return fallback
+        self._model_calls = getattr(self, "_model_calls", 0) + 1
         try:
             res = ctx.llm.complete(LLMRequest(
                 agent=self.name, purpose=f"map {len(rows)} rows · {t.where}", role="mapping",
@@ -805,6 +832,9 @@ class DataEntryAgent(Agent):
             return fallback
         except LLMError as exc:
             notes.append(f"Model unavailable for {t.where} ({exc}). Rows left for the analyst.")
+            if not hasattr(self, "_model_failures"):
+                self._model_failures = []
+            self._model_failures.append((t.where, str(exc)[:200]))
             return fallback
         valid = {li.id for li in allowed}
         by_row = {m.row: m for m in res.data.mappings}

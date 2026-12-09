@@ -21,7 +21,7 @@
               {% for stmt, title in [("pnl", "P&L"), ("bs", "Balance sheet")] %}
               <optgroup label="{{ title }}">
               {% for li in line_items if li.statement == stmt %}
-              <option value="{{ li.id }}" {% if m.fsa_id == li.id %}selected{% endif %}>{{ li.label }}{% if li.is_subtotal %} (total — check only){% endif %}</option>
+              <option value="{{ li.id }}" {% if m.fsa_id == li.id %}selected{% endif %}>{{ li.label }}{% if state.financials.segment_labels.get(li.id) %}: {{ state.financials.segment_labels[li.id] }}{% endif %}{% if li.is_subtotal %} (total — check only){% endif %}</option>
               {% endfor %}
               </optgroup>
               {% endfor %}

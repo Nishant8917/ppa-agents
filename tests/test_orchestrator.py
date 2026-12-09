@@ -41,7 +41,7 @@ def test_planned_agents_blocked_and_precheck():
     state = runner.run_all("t-deal")
     assert state.agents["data_entry"].status == "blocked"          # no files yet
     assert "Upload" in state.agents["data_entry"].notes[0]
-    assert state.agents["assembly"].status == "not_built"
+    assert set(state.agents) == {"data_entry"}                       # only the active agent runs
 
 
 def test_data_entry_blocked_until_client_files():

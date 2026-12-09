@@ -1,22 +1,19 @@
 # GT FSA canonical line items, in the order and wording of GT's FSA-PL and FSA -BS sheets.
 #
-# STATUS: layout taken from screenshots of GT's populated FSA template (8 Dec 2026): sheet names, row
-# order, labels. Still to confirm with `ppa.tools.structure_dump` on the GT laptop: which rows are
-# formulas, the expense rows hidden between Total Revenue and EBITDA, and the sign GT uses for expenses.
-# Overrides go in local/fsa_line_items.yaml on the GT laptop.
-#
-# Values are stored internally as positive magnitudes; subtotal_formula says whether a line adds or
-# subtracts (evaluated by Python, never by the model). template_sign: -1 means the line is written into
-# GT's sheet as a negative number (operating expenses appear negative on GT's FSA-PL).
+# STATUS: matched to GT's FSA template file (Dec 2026): rows, labels and formulas. GT's sheets add
+# every line as a positive number (Gross Margin = Revenue - COGS, PBT = EBIT + Other Income - Finance
+# Cost, Total Tax = Current tax - DTA + DTL), so all values are stored and written as positive magnitudes.
+# subtotal_formula mirrors GT's formulas (evaluated by Python for checks, never by the model).
 # fallback_input: the input line that carries a total when a file gives only the total (e.g. one "Tax" line).
-# Labels are matched to template rows after dropping bracketed notes, e.g. "(specify nature in column Q)".
+# writes_to / write_sign: a line with no row of its own on GT's sheet is shown on another row
+# (e.g. exceptional items on Other Income, negative when a cost). Overrides: local/fsa_line_items.yaml.
 
-version: 1
-status: gt_layout_from_screenshots
+version: 2
+status: gt_template_file
 sign_convention: expenses_positive
 
 line_items:
-  # ---------------------------------------------------------------- FSA-PL
+  # ---------------------------------------------------------------- FSA-PL (rows 12-45)
   - {id: revenue_from_operations, label: "Revenue Segment 1", statement: pnl, section: income, is_subtotal: false, sign: positive}
   - {id: revenue_segment_2, label: "Revenue Segment 2", statement: pnl, section: income, is_subtotal: false, sign: positive}
   - {id: revenue_segment_3, label: "Revenue Segment 3", statement: pnl, section: income, is_subtotal: false, sign: positive}
@@ -26,28 +23,34 @@ line_items:
     section: income
     is_subtotal: true
     subtotal_formula: "revenue_from_operations + revenue_segment_2 + revenue_segment_3"
+  - {id: cogs, label: "COGS", statement: pnl, section: cogs, is_subtotal: false}
+  - id: gross_margin
+    label: "Gross Margin"
+    statement: pnl
+    section: profit
+    is_subtotal: true
+    subtotal_formula: "total_operating_revenue - cogs"
 
-  # Expense detail rows: GT's populated sheet shows only the total (detail rows appear grouped/hidden).
-  - {id: cost_of_materials, label: "Cost of materials consumed", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
-  - {id: purchase_of_stock_in_trade, label: "Purchases of stock-in-trade", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
-  - {id: changes_in_inventories, label: "Changes in inventories", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
-  - {id: employee_costs, label: "Employee benefits expense", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
-  - {id: other_expenses, label: "Other expenses", statement: pnl, section: operating_expenses, is_subtotal: false, template_sign: -1}
+  - {id: employee_costs, label: "Employee Benefits Expense", statement: pnl, section: operating_expenses, is_subtotal: false}
+  - {id: subcontracting_costs, label: "Subcontracting & TP Cost", statement: pnl, section: operating_expenses, is_subtotal: false}
+  - {id: selling_marketing, label: "Selling and Marketing Expenses", statement: pnl, section: operating_expenses, is_subtotal: false}
+  - {id: other_overheads, label: "Other Overheads (General Administration)", statement: pnl, section: operating_expenses, is_subtotal: false}
+  - {id: rental_expenses, label: "Rental Expenses", statement: pnl, section: operating_expenses, is_subtotal: false}
+  - {id: other_expenses, label: "Other Expenses", statement: pnl, section: operating_expenses, is_subtotal: false}
   - id: total_operating_expenses
     label: "Total Expenses excl. Dep and Int."
     statement: pnl
     section: operating_expenses
     is_subtotal: true
-    template_sign: -1
     fallback_input: other_expenses
-    subtotal_formula: "cost_of_materials + purchase_of_stock_in_trade + changes_in_inventories + employee_costs + other_expenses"
+    subtotal_formula: "employee_costs + subcontracting_costs + selling_marketing + other_overheads + rental_expenses + other_expenses"
 
   - id: ebitda
     label: "EBITDA - Post Ind-As"
     statement: pnl
     section: profit
     is_subtotal: true
-    subtotal_formula: "total_operating_revenue - total_operating_expenses"
+    subtotal_formula: "gross_margin - total_operating_expenses"
   - {id: rou_depreciation, label: "ROU Depreciation", statement: pnl, section: d_and_a, is_subtotal: false}
   - {id: rou_interest, label: "ROU Interest", statement: pnl, section: finance, is_subtotal: false}
   - id: ebitda_pre_ind_as
@@ -57,7 +60,7 @@ line_items:
     is_subtotal: true
     subtotal_formula: "ebitda - rou_depreciation - rou_interest"
   - {id: d_and_a, label: "Depreciation on PPE", statement: pnl, section: d_and_a, is_subtotal: false}
-  - {id: amortisation, label: "Amortisation of Intangibles", statement: pnl, section: d_and_a, is_subtotal: false}
+  - {id: amortisation, label: "Ammortisation of Intangibles", statement: pnl, section: d_and_a, is_subtotal: false}
   - id: ebit
     label: "EBIT"
     statement: pnl
@@ -65,9 +68,9 @@ line_items:
     is_subtotal: true
     subtotal_formula: "ebitda_pre_ind_as - d_and_a - amortisation"
   - {id: other_income, label: "Other Income", statement: pnl, section: below_ebitda, is_subtotal: false}
-  - {id: finance_costs, label: "Finance Cost other than ROU", statement: pnl, section: finance, is_subtotal: false}
-  # No row on GT's sheet: kept so the client's PBT still reconciles; the writer lists it as unplaced.
-  - {id: exceptional_items, label: "Exceptional items", statement: pnl, section: below_ebitda, is_subtotal: false}
+  - {id: finance_costs, label: "Finance Cost other then of ROU", statement: pnl, section: finance, is_subtotal: false}
+  # No row on GT's sheet: shown on Other Income, negative when it is a cost, so PBT still matches.
+  - {id: exceptional_items, label: "Exceptional items", statement: pnl, section: below_ebitda, is_subtotal: false, writes_to: other_income, write_sign: -1}
   - id: pbt
     label: "PBT"
     statement: pnl
@@ -149,6 +152,7 @@ line_items:
     section: equity
     is_subtotal: true
     subtotal_formula: "share_capital + reserves_and_surplus + minority_interest"
+    fallback_input: reserves_and_surplus   # a plan's single "Net worth" line: share capital not split out
 
   # ---------------------------------------------------------------- non-current liabilities
   - {id: long_term_borrowings, label: "Long - term loans and borrowings", statement: bs, section: non_current_liabilities, is_subtotal: false}

@@ -58,10 +58,9 @@ def test_full_ui_flow():
     _wait(deal_id)
     state = store.load(deal_id)
     assert state.agents["data_entry"].status in ("done", "blocked")   # tiny file: BS can't balance
-    assert state.agents["spa_reader"].status == "blocked"            # no SPA uploaded
     r = client.get(f"/deals/{deal_id}/panel/agents?polling=1")
     assert r.headers.get("HX-Trigger") == "agents-done"
-    for p in ("files", "mappings", "questions", "workbook", "fsa", "consideration"):
+    for p in ("files", "mappings", "questions", "workbook", "fsa"):
         assert client.get(f"/deals/{deal_id}/panel/{p}").status_code == 200
     assert client.get(f"/deals/{deal_id}/log").status_code == 200
     assert "Revenue Segment 1" in client.get(f"/deals/{deal_id}/panel/fsa").text
@@ -69,22 +68,20 @@ def test_full_ui_flow():
 
 
 def test_demo_deal_end_to_end(recorded_llm):
+    import io
+    from openpyxl import load_workbook
     r = client.post("/demo", data={"kind": "full"}, follow_redirects=False)
     deal_id = r.headers["location"].rsplit("/", 1)[-1]
     client.post(f"/deals/{deal_id}/run", data={})
     _wait(deal_id, timeout=30)
     state = store.load(deal_id)
-    assert state.agents["data_entry"].status == "done" and state.agents["spa_reader"].status == "done"
+    assert set(state.agents) == {"data_entry"} and state.agents["data_entry"].status == "done"
     page = client.get(f"/deals/{deal_id}").text
-    assert "1,400.0" in page and "fair value needed" in page and "FSA P&amp;L" in page
+    assert "FSA-PL" in page and "SPA Reader" not in page and "Consideration" not in page
     wb = client.get(f"/deals/{deal_id}/download")
-    assert wb.status_code == 200 and len(wb.content) > 5000
-    # answering a question re-runs the agent
-    q = next(q for q in state.questions if q.agent == "spa_reader" and q.options)
-    r = client.post(f"/deals/{deal_id}/questions/{q.id}/answer", data={"answer": q.options[0]})
-    assert r.status_code == 200
-    _wait(deal_id, timeout=30)
-    assert next(x for x in store.load(deal_id).questions if x.id == q.id).answer == q.options[0]
+    assert wb.status_code == 200
+    assert "Master Data" in load_workbook(io.BytesIO(wb.content)).sheetnames
+    assert len([q for q in state.questions if not q.answer]) <= 3          # only what blocks the work
 
 
 def test_unknown_deal_404():

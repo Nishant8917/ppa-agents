@@ -18,15 +18,6 @@
       <div class="value">—</div><div class="note">Filled by the Data Entry agent</div>
       {% endif %}
     </a>
-    <a class="kpi" href="#tab:consideration">
-      <div class="label">Consideration</div>
-      {% if s.price is not none %}
-      <div class="value">{{ s.price | num }}<small> {{ base_label }}</small></div>
-      <div class="note">{% if s.earnout %}Plus an earn-out of up to {{ s.earnout | num }} (value still needed){% else %}Excluding contingent payments{% endif %}</div>
-      {% else %}
-      <div class="value">—</div><div class="note">Filled by the SPA Reader agent</div>
-      {% endif %}
-    </a>
     <a class="kpi {% if s.blocking_q %}bad{% elif s.open_q %}warn{% elif s.agents_done %}ok{% endif %}" href="#questions-panel">
       <div class="label">Questions for you</div>
       <div class="value">{{ s.open_q }}</div>

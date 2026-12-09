@@ -297,3 +297,6 @@ a.kpi:hover { text-decoration: none; transform: translateY(-1px); box-shadow: 0 
 .checklist li.opt::before { content: "–"; background: #F1EEF6; color: #7A6F8A; }
 .step .tabs { margin-top: 14px; }
 .field .hint { display: block; font-size: 12px; font-weight: 400; color: #7A6F8A; margin-top: 4px; line-height: 1.35; }
+.split { border: 1px solid #E4DDF0; border-radius: 8px; margin: 10px 0; overflow: hidden; }
+.split-hd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; background: #F7F4FB; }
+.split table { margin: 0; }

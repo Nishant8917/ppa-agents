@@ -42,21 +42,28 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
     """Check each 'Total …' row against the line rows since the previous total/heading change."""
     out: list[CheckResult] = []
     block: list = []
+    wide: list = []               # since the previous total, across sub-headings ("(e) Financial assets")
     last_heading = None
     for row in table.rows:
         if row.heading != last_heading:
             block, last_heading = [], row.heading
         if RESULT_LABEL.match(row.label):
-            block = []            # profit lines are results, not addends; start a fresh block
+            block, wide = [], []  # profit lines are results, not addends; start a fresh block
             continue
         if TOTAL_LABEL.match(row.label):
-            if len(block) >= 2:
+            if len(block) >= 2 or len(wide) >= 2:
+                if len(block) < 2:
+                    block = wide
                 for period, total in row.values.items():
                     parts = [r.values.get(period) for r in block]
                     if any(p is None for p in parts):
                         continue
                     s = sum(parts)
                     ok = close(total, s, abs_tol)
+                    if not ok and wide is not block:
+                        wparts = [r.values.get(period) for r in wide]
+                        if len(wide) >= 2 and None not in wparts and close(total, sum(wparts), abs_tol):
+                            continue      # adds up once sub-headings are ignored
                     if not ok:
                         out.append(CheckResult(
                             id=f"src:{row.key}:{period}", name="Client total adds up",
@@ -67,12 +74,16 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
                 if not any(c.id.startswith(f"src:{row.key}:") for c in out):
                     out.append(CheckResult(id=f"src:{row.key}", name="Client total adds up", status="pass",
                                            message=f"'{row.label}' in {table.where} equals the lines above it."))
-            block = []
+            block, wide = [], []
             continue
         k = _inner_subtotal_span(row, block, abs_tol)
         if k:                     # e.g. "Shareholders' funds" = the 2 lines above it: keep it, drop its parts
             del block[-k:]
+        kw = _inner_subtotal_span(row, wide, abs_tol)
+        if kw:
+            del wide[-kw:]
         block.append(row)
+        wide.append(row)
     return out
 
 

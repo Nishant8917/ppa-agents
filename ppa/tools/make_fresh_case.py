@@ -90,13 +90,13 @@ def balance_sheet() -> dict[str, list[float]]:
     return bs
 
 
-def _header(ws, title: str, unit: str, cols: list[str]):
+def _header(ws, title: str, unit: str, cols: list[str], note_col: bool = False):
     ws.append([title])
     ws["A1"].font = Font(bold=True, size=13)
     ws.append([unit])
     ws["A2"].font = Font(italic=True)
     ws.append([])
-    ws.append(["Particulars"] + cols)
+    ws.append(["Particulars"] + (["Note"] if note_col else []) + cols)
     for c in ws[4]:
         c.font, c.fill, c.alignment = BOLD, FILL, Alignment(horizontal="center")
     ws.column_dimensions["A"].width = 46
@@ -104,13 +104,46 @@ def _header(ws, title: str, unit: str, cols: list[str]):
         ws.column_dimensions[col].width = 14
 
 
-def _row(ws, label, vals=None, bold=False):
-    ws.append([label] + ([round(v, 2) for v in vals] if vals else []))
+def _row(ws, label, vals=None, bold=False, note=None, note_col=False):
+    ws.append([label] + ([note] if note_col else []) + ([round(v, 2) for v in vals] if vals else []))
     if bold:
         for c in ws[ws.max_row]:
             c.font = BOLD
-    for c in ws[ws.max_row][1:]:
+    for c in ws[ws.max_row][(2 if note_col else 1):]:
         c.number_format = '#,##0.00;(#,##0.00)'
+
+
+# ------------------------------------------------------------------- notes to accounts (Rs lakh)
+# Each note adds up to its face line, except Note 14 in FY 2023-24 (planted: the note is 10 short).
+NOTES = [
+    ("5", "Depreciation and amortisation expense", [
+        ("Depreciation on property, plant and equipment", [362.0, 390.0, 428.0, 470.0]),
+        ("Amortisation of intangible assets", [18.0, 20.0, 22.0, 25.0])]),
+    ("6", "Finance costs", [
+        ("Interest on term loans", [150.0, 130.0, 108.0, 85.0]),
+        ("Interest on working capital loans", [48.0, 47.0, 45.0, 43.0]),
+        ("Bank charges", [12.0, 13.0, 12.0, 12.0])]),
+    ("12", "Other current liabilities", [
+        ("Statutory dues payable", [62.0, 70.0, 78.0, 85.0]),
+        ("Salary and wages payable", [88.0, 95.0, 104.0, 112.0]),
+        ("Expenses payable", [70.0, 78.0, 86.0, 95.0]),
+        ("Advances from customers", [55.0, 58.0, 62.0, 68.0]),
+        ("Creditors for capital goods", [35.0, 39.0, 45.0, 50.0])]),
+    ("14", "Sundry debtors", [
+        ("Outstanding for more than six months", [180.0, 210.0, 240.0, 260.0]),
+        ("Others", [1870.0, 2110.0, 2360.0, 2630.0])]),
+    ("15", "Loans and advances", [
+        ("Advance tax (net of provision)", [70.0, 75.0, 80.0, 85.0]),
+        ("Prepaid expenses", [38.0, 42.0, 46.0, 50.0]),
+        ("Advances to suppliers", [80.0, 88.0, 96.0, 104.0]),
+        ("Loans to employees", [32.0, 35.0, 38.0, 41.0])]),
+    ("16", "Other current assets", [
+        ("Unbilled revenue", [40.0, 45.0, 50.0, 55.0]),
+        ("Interest accrued on deposits", [12.0, 13.0, 14.0, 15.0]),
+        ("Export incentives receivable", [38.0, 42.0, 46.0, 50.0])]),
+]
+FACE_NOTE = {"Depreciation": "5", "Interest and finance charges": "6", "Other current liabilities": "12",
+             "Sundry debtors": "14", "Loans and advances": "15", "Other current assets": "16"}
 
 
 def make_financials(out: Path) -> Path:
@@ -118,51 +151,60 @@ def make_financials(out: Path) -> Path:
     wb = Workbook()
     ws = wb.active
     ws.title = "P&L"
-    _header(ws, "Nimbus Polymers Pvt Ltd - Profit & Loss Statement", "(Rs. in lakhs)", HEAD)
-    _row(ws, "Sales (net of GST)", d["sales"])
-    _row(ws, "Export incentives", d["export_inc"])
-    _row(ws, "Raw material consumed", d["rm"])
-    _row(ws, "(Increase)/decrease in stock", d["stock"])
-    _row(ws, "Salaries, wages and bonus", d["salaries"])
-    _row(ws, "Power and fuel", d["power"])
-    _row(ws, "Freight outward", d["freight"])
-    _row(ws, "Administrative and selling expenses", d["admin"])
-    _row(ws, "EBITDA", d["ebitda"], bold=True)
-    _row(ws, "Depreciation", d["dep"])
-    _row(ws, "Other income", d["other_income"])
-    _row(ws, "Interest and finance charges", d["interest"])
-    _row(ws, "Profit before tax", d["pbt"], bold=True)
-    _row(ws, "Provision for tax - current", d["cur_tax"])
-    _row(ws, "Deferred tax charge", d["def_tax"])
-    _row(ws, "Profit after tax", d["pat"], bold=True)
+    _header(ws, "Nimbus Polymers Pvt Ltd - Profit & Loss Statement", "(Rs. in lakhs)", HEAD, note_col=True)
+    _row(ws, "Sales (net of GST)", d["sales"], note=FACE_NOTE.get("Sales (net of GST)"), note_col=True)
+    _row(ws, "Export incentives", d["export_inc"], note=FACE_NOTE.get("Export incentives"), note_col=True)
+    _row(ws, "Raw material consumed", d["rm"], note=FACE_NOTE.get("Raw material consumed"), note_col=True)
+    _row(ws, "(Increase)/decrease in stock", d["stock"], note=FACE_NOTE.get("(Increase)/decrease in stock"), note_col=True)
+    _row(ws, "Salaries, wages and bonus", d["salaries"], note=FACE_NOTE.get("Salaries, wages and bonus"), note_col=True)
+    _row(ws, "Power and fuel", d["power"], note=FACE_NOTE.get("Power and fuel"), note_col=True)
+    _row(ws, "Freight outward", d["freight"], note=FACE_NOTE.get("Freight outward"), note_col=True)
+    _row(ws, "Administrative and selling expenses", d["admin"], note=FACE_NOTE.get("Administrative and selling expenses"), note_col=True)
+    _row(ws, "EBITDA", d["ebitda"], bold=True, note=FACE_NOTE.get("EBITDA"), note_col=True)
+    _row(ws, "Depreciation", d["dep"], note=FACE_NOTE.get("Depreciation"), note_col=True)
+    _row(ws, "Other income", d["other_income"], note=FACE_NOTE.get("Other income"), note_col=True)
+    _row(ws, "Interest and finance charges", d["interest"], note=FACE_NOTE.get("Interest and finance charges"), note_col=True)
+    _row(ws, "Profit before tax", d["pbt"], bold=True, note=FACE_NOTE.get("Profit before tax"), note_col=True)
+    _row(ws, "Provision for tax - current", d["cur_tax"], note=FACE_NOTE.get("Provision for tax - current"), note_col=True)
+    _row(ws, "Deferred tax charge", d["def_tax"], note=FACE_NOTE.get("Deferred tax charge"), note_col=True)
+    _row(ws, "Profit after tax", d["pat"], bold=True, note=FACE_NOTE.get("Profit after tax"), note_col=True)
     ws.append([])
     ws.append(["Source: audited financial statements; regrouped by management. Synthetic data for testing."])
 
     ws = wb.create_sheet("Balance Sheet")
-    _header(ws, "Nimbus Polymers Pvt Ltd - Balance Sheet as at 31 March", "(Rs. in lakhs)", HEAD)
-    _row(ws, "SOURCES OF FUNDS", bold=True)
-    _row(ws, "Share capital", bs["share_capital"])
-    _row(ws, "Reserves & surplus", bs["reserves"])
-    _row(ws, "Shareholders' funds", [a + b for a, b in zip(bs["share_capital"], bs["reserves"])], bold=True)
-    _row(ws, "Term loans from banks", bs["term_loans"])
-    _row(ws, "Deferred tax liability (net)", bs["dtl"])
-    _row(ws, "Provision for gratuity", bs["gratuity"])
-    _row(ws, "Working capital loans (cash credit)", bs["cash_credit"])
-    _row(ws, "Sundry creditors", bs["creditors"])
-    _row(ws, "Other current liabilities", bs["other_cl"])
-    _row(ws, "Provision for tax", bs["tax_prov"])
-    _row(ws, "Total sources of funds", bs["_total"], bold=True)
+    _header(ws, "Nimbus Polymers Pvt Ltd - Balance Sheet as at 31 March", "(Rs. in lakhs)", HEAD, note_col=True)
+    _row(ws, "SOURCES OF FUNDS", bold=True, note=FACE_NOTE.get("SOURCES OF FUNDS"), note_col=True)
+    _row(ws, "Share capital", bs["share_capital"], note=FACE_NOTE.get("Share capital"), note_col=True)
+    _row(ws, "Reserves & surplus", bs["reserves"], note=FACE_NOTE.get("Reserves & surplus"), note_col=True)
+    _row(ws, "Shareholders' funds", [a + b for a, b in zip(bs["share_capital"], bs["reserves"])], bold=True, note=FACE_NOTE.get("Shareholders' funds"), note_col=True)
+    _row(ws, "Term loans from banks", bs["term_loans"], note=FACE_NOTE.get("Term loans from banks"), note_col=True)
+    _row(ws, "Deferred tax liability (net)", bs["dtl"], note=FACE_NOTE.get("Deferred tax liability (net)"), note_col=True)
+    _row(ws, "Provision for gratuity", bs["gratuity"], note=FACE_NOTE.get("Provision for gratuity"), note_col=True)
+    _row(ws, "Working capital loans (cash credit)", bs["cash_credit"], note=FACE_NOTE.get("Working capital loans (cash credit)"), note_col=True)
+    _row(ws, "Sundry creditors", bs["creditors"], note=FACE_NOTE.get("Sundry creditors"), note_col=True)
+    _row(ws, "Other current liabilities", bs["other_cl"], note=FACE_NOTE.get("Other current liabilities"), note_col=True)
+    _row(ws, "Provision for tax", bs["tax_prov"], note=FACE_NOTE.get("Provision for tax"), note_col=True)
+    _row(ws, "Total sources of funds", bs["_total"], bold=True, note=FACE_NOTE.get("Total sources of funds"), note_col=True)
     ws.append([])
-    _row(ws, "APPLICATION OF FUNDS", bold=True)
-    _row(ws, "Net fixed assets", bs["fixed_assets"])
-    _row(ws, "Capital work in progress", bs["cwip"])
-    _row(ws, "Security deposits", bs["deposits"])
-    _row(ws, "Inventories", bs["inventories"])
-    _row(ws, "Sundry debtors", bs["debtors"])
-    _row(ws, "Cash and bank balances", bs["cash"])
-    _row(ws, "Loans and advances", bs["advances"])
-    _row(ws, "Other current assets", bs["other_ca"])
-    _row(ws, "Total application of funds", bs["_total"], bold=True)
+    _row(ws, "APPLICATION OF FUNDS", bold=True, note=FACE_NOTE.get("APPLICATION OF FUNDS"), note_col=True)
+    _row(ws, "Net fixed assets", bs["fixed_assets"], note=FACE_NOTE.get("Net fixed assets"), note_col=True)
+    _row(ws, "Capital work in progress", bs["cwip"], note=FACE_NOTE.get("Capital work in progress"), note_col=True)
+    _row(ws, "Security deposits", bs["deposits"], note=FACE_NOTE.get("Security deposits"), note_col=True)
+    _row(ws, "Inventories", bs["inventories"], note=FACE_NOTE.get("Inventories"), note_col=True)
+    _row(ws, "Sundry debtors", bs["debtors"], note=FACE_NOTE.get("Sundry debtors"), note_col=True)
+    _row(ws, "Cash and bank balances", bs["cash"], note=FACE_NOTE.get("Cash and bank balances"), note_col=True)
+    _row(ws, "Loans and advances", bs["advances"], note=FACE_NOTE.get("Loans and advances"), note_col=True)
+    _row(ws, "Other current assets", bs["other_ca"], note=FACE_NOTE.get("Other current assets"), note_col=True)
+    _row(ws, "Total application of funds", bs["_total"], bold=True, note=FACE_NOTE.get("Total application of funds"), note_col=True)
+
+    ws = wb.create_sheet("Notes")
+    _header(ws, "Nimbus Polymers Pvt Ltd - Notes to the financial statements", "(Rs. in lakhs)", HEAD)
+    for num, title, lines in NOTES:
+        ws.append([])
+        _row(ws, f"{num}. {title}", bold=True)
+        for label, vals in lines:
+            _row(ws, label, vals)
+        _row(ws, "Total", [sum(v[i] for _, v in lines) for i in range(4)], bold=True)
 
     p = out / "Nimbus_Financials_FY22-FY25.xlsx"
     wb.save(p)
@@ -329,10 +371,17 @@ WHAT YOU SHOULD SEE (all in Rs million)
 Data Entry
 - Units detected: P&L and balance sheet in Rs lakh, projections in Rs crore; all converted to Rs million.
 - Actuals FY22A-FY25A, projections FY26E-FY30E.
-- FY25A revenue from operations {rev:,.1f}; EBITDA {ebitda:,.1f}; profit after tax {pat:,.2f}.
+- FY25A Revenue Segment 1 {rev:,.1f} (sales + export incentives); EBITDA {ebitda:,.1f}; profit after tax {pat:,.2f}.
 - Power and fuel, freight outward and administrative expenses all land in Other expenses.
 - Balance sheet balances in every year; FY25A total assets {tot:,.2f} ({tot_lakh:,.2f} lakh).
 - Order book recognised as a supporting schedule (not read as financials).
+- Notes to accounts (Notes sheet) split face lines into GT's rows, e.g. Note 12 Other current liabilities ->
+  Salary payables, Accrued Expenses (expenses payable), Unearned revenues (advances from customers) and
+  Other current liabilities (statutory dues, capital creditors); Note 15 Loans and advances -> Advance Tax,
+  Prepaid Expenses, Short-term Loans and Advances, Loan Receivables; Note 5 splits depreciation from
+  amortisation of intangibles.
+- Planted error: Note 14 (Sundry debtors) is 10 lakh short in FY 2023-24 -> a question; the face amount is
+  kept for that year and the note lines are used for the other years.
 SPA Reader
 - Closing date 30 September 2025 -> suggested valuation date. 100% acquired. Locked box.
 - Upfront cash 2,150.0 (holdback 150.0 is inside it, not added), shares 200.0, deferred 250.0
@@ -358,7 +407,7 @@ def make(out: Path) -> list[Path]:
     paths.append(p)
     p = out / "README.txt"
     d, bs = pnl(), balance_sheet()
-    p.write_text(README.format(rev=d["sales"][-1] / 10, ebitda=d["ebitda"][-1] / 10, pat=d["pat"][-1] / 10,
+    p.write_text(README.format(rev=(d["sales"][-1] + d["export_inc"][-1]) / 10, ebitda=d["ebitda"][-1] / 10, pat=d["pat"][-1] / 10,
                                tot=bs["_total"][-1] / 10, tot_lakh=bs["_total"][-1]), encoding="utf-8")
     paths.append(p)
     return paths

@@ -7,9 +7,11 @@ actual-vs-estimate, subtotal rows) is built in Sprint 1 Step 4 on top of this.
 from __future__ import annotations
 
 import re
+
 from pathlib import Path
 
 from ppa.intake.classifier import classify_sheet
+from ppa.intake.periods import parse_period
 from ppa.state.models import FileRecord, SheetProfile
 
 UNIT_PATTERNS: list[tuple[str, str]] = [
@@ -31,11 +33,9 @@ def kind_of(name: str) -> str:
 
 
 def detect_unit(texts: list[str]) -> str | None:
-    blob = " ".join(t for t in texts if t and not _is_number(t)).lower()
-    for pattern, unit in UNIT_PATTERNS:
-        if re.search(pattern, blob):
-            return unit
-    return None
+    """Same rules as the table reader (ppa.intake.units), so the Files panel and the figures agree."""
+    from ppa.intake import units
+    return units.detect_unit([t for t in texts if t and not _is_number(t)])
 
 
 def _is_number(t: str) -> bool:
@@ -103,10 +103,13 @@ def _profile_rows(name: str, rows: list[list[str]], hidden: bool, used: str | No
     cls, conf = classify_sheet(name, first_col, texts)
     periods: list[str] = []
     for t in texts:
-        for m in PERIOD_RE.findall(t):
-            m = m.strip()
-            if m not in periods:
-                periods.append(m)
+        if re.fullmatch(r"\s*-?[\d,]+\.\d+\s*", t):
+            continue                      # a figure such as 2014.6, not a year
+        p = parse_period(t) if len(t) <= 25 and PERIOD_RE.search(t) else None
+        if p is not None:
+            lab = f"FY{p.fy % 100:02d}{p.kind or ''}"
+            if lab not in periods:
+                periods.append(lab)
     return SheetProfile(name=name, hidden=hidden, used_range=used, classification=cls,
                         classification_confidence=conf, unit_hint=detect_unit(texts[:200]),
                         periods=periods[:20])

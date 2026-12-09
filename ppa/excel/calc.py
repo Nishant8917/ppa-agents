@@ -1,0 +1,470 @@
+"""Cached results for the formulas in a written workbook.
+
+openpyxl saves formulas without their results. Desktop Excel (editing enabled) recalculates on open, but
+Protected View, Quick Look, browser and IDE previews show the stored result only, which is empty, so every
+FSA cell reads 0. This module evaluates the workbook's formulas in deterministic Python and stores each
+result next to its formula. The formulas stay in place and remain the authority: Excel still does a full
+recalculation on load (fullCalcOnLoad), so the stored results only matter where nothing recalculates.
+
+Scope: the formula shapes GT's FSA template and our links use: cell / range / cross-sheet references,
++ - * / ^ & and comparisons, SUM, SUMIF, SUMIFS, AVERAGE, MEDIAN, MAX, MIN, IFERROR, ABS, ROUND. A formula
+outside that scope is left without a cached value (Excel computes it as before); nothing is guessed.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import statistics
+import tempfile
+import zipfile
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from openpyxl.utils import column_index_from_string, get_column_letter
+
+
+class XlError(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class Unsupported(Exception):
+    pass
+
+
+_TOKEN = re.compile(r"""
+    (?P<ws>\s+)
+  | (?P<str>"(?:[^"]|"")*")
+  | (?P<err>\#(?:REF!|DIV/0!|VALUE!|NAME\?|N/A|NUM!|NULL!))
+  | (?P<ref>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w\.]*)!)?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)
+  | (?P<func>[A-Z][A-Z0-9\.]*\()
+  | (?P<num>\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+)
+  | (?P<op><>|<=|>=|[-+*/^&=<>(),%])
+""", re.X)
+
+_CELL = re.compile(r"\$?([A-Z]{1,3})\$?(\d+)")
+
+
+def _tokens(formula: str) -> list[tuple[str, str]]:
+    out, pos = [], 0
+    while pos < len(formula):
+        m = _TOKEN.match(formula, pos)
+        if not m:
+            raise Unsupported(formula[pos:pos + 20])
+        if m.lastgroup != "ws":
+            out.append((m.lastgroup, m.group()))
+        pos = m.end()
+    return out
+
+
+class Range:
+    def __init__(self, sheet: str, r1: int, c1: int, r2: int, c2: int):
+        self.sheet, self.r1, self.c1, self.r2, self.c2 = sheet, min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
+
+    def shape(self):
+        return self.r2 - self.r1 + 1, self.c2 - self.c1 + 1
+
+
+class Calc:
+    def __init__(self, wb):
+        self.wb = wb
+        self.cache: dict[tuple[str, int, int], object] = {}
+        self.stack: set[tuple[str, int, int]] = set()
+
+    # ---- cell access -------------------------------------------------------------------------------
+    def value(self, sheet: str, row: int, col: int):
+        key = (sheet, row, col)
+        if key in self.cache:
+            v = self.cache[key]
+            if isinstance(v, (XlError, Unsupported)):
+                raise v
+            return v
+        if key in self.stack:
+            raise Unsupported("circular reference")
+        if sheet not in self.wb.sheetnames:
+            raise XlError("#REF!")
+        cell = self.wb[sheet]._cells.get((row, col))
+        v = cell.value if cell is not None else None
+        if isinstance(v, str) and v.startswith("="):
+            self.stack.add(key)
+            try:
+                v = self.formula(sheet, v)
+            except (XlError, Unsupported) as e:
+                self.cache[key] = e
+                raise
+            finally:
+                self.stack.discard(key)
+        elif v is not None and not isinstance(v, (int, float, str, bool)):
+            v = None                                    # dates etc. are not used by the FSA formulas
+        self.cache[key] = v
+        return v
+
+    def values(self, rng: Range) -> list:
+        return [self.value(rng.sheet, r, c) for r in range(rng.r1, rng.r2 + 1) for c in range(rng.c1, rng.c2 + 1)]
+
+    # ---- parsing -----------------------------------------------------------------------------------
+    def formula(self, sheet: str, text: str):
+        saved = getattr(self, "toks", None), getattr(self, "i", 0), getattr(self, "sheet", None)
+        self.toks, self.i, self.sheet = _tokens(text[1:]), 0, sheet   # a referenced formula parses nested
+        try:
+            v = self._cmp()
+            if self.i != len(self.toks):
+                raise Unsupported(text)
+            return self._scalar(v)
+        finally:
+            self.toks, self.i, self.sheet = saved
+
+    def _peek(self):
+        return self.toks[self.i] if self.i < len(self.toks) else (None, None)
+
+    def _take(self):
+        t = self._peek()
+        self.i += 1
+        return t
+
+    def _cmp(self):
+        a = self._concat()
+        while self._peek()[1] in ("=", "<>", "<", ">", "<=", ">="):
+            op = self._take()[1]
+            b = self._concat()
+            a = _compare(self._scalar(a), self._scalar(b), op)
+        return a
+
+    def _concat(self):
+        a = self._add()
+        while self._peek()[1] == "&":
+            self._take()
+            b = self._add()
+            a = _text(self._scalar(a)) + _text(self._scalar(b))
+        return a
+
+    def _add(self):
+        a = self._mul()
+        while self._peek()[1] in ("+", "-"):
+            op = self._take()[1]
+            b = self._mul()
+            x, y = _num(self._scalar(a)), _num(self._scalar(b))
+            a = x + y if op == "+" else x - y
+        return a
+
+    def _mul(self):
+        a = self._pow()
+        while self._peek()[1] in ("*", "/"):
+            op = self._take()[1]
+            b = self._pow()
+            x, y = _num(self._scalar(a)), _num(self._scalar(b))
+            if op == "*":
+                a = x * y
+            elif y == 0:
+                raise XlError("#DIV/0!")
+            else:
+                a = x / y
+        return a
+
+    def _pow(self):
+        a = self._unary()
+        while self._peek()[1] == "^":
+            self._take()
+            b = self._unary()
+            a = _num(self._scalar(a)) ** _num(self._scalar(b))
+        return a
+
+    def _unary(self):
+        if self._peek()[1] in ("-", "+"):
+            op = self._take()[1]
+            v = _num(self._scalar(self._unary()))
+            return -v if op == "-" else v
+        v = self._atom()
+        if self._peek()[1] == "%":
+            self._take()
+            v = _num(self._scalar(v)) / 100
+        return v
+
+    def _atom(self):
+        kind, text = self._take()
+        if kind == "num":
+            return float(text)
+        if kind == "str":
+            return text[1:-1].replace('""', '"')
+        if kind == "err":
+            raise XlError(text)
+        if kind == "ref":
+            return self._ref(text)
+        if kind == "func":
+            return self._call(text[:-1].upper())
+        if text == "(":
+            v = self._cmp()
+            if self._take()[1] != ")":
+                raise Unsupported("bracket")
+            return v
+        raise Unsupported(str(text))
+
+    def _ref(self, text: str):
+        sheet = self.sheet
+        if "!" in text:
+            s, text = text.rsplit("!", 1)
+            sheet = s[1:-1].replace("''", "'") if s.startswith("'") else s
+        parts = text.split(":")
+        (c1, r1), (c2, r2) = (_CELL.match(parts[0]).groups(), _CELL.match(parts[-1]).groups())
+        return Range(sheet, int(r1), column_index_from_string(c1), int(r2), column_index_from_string(c2))
+
+    def _args(self) -> list:
+        args = []
+        if self._peek()[1] == ")":
+            self._take()
+            return args
+        while True:
+            args.append(self._cmp())
+            t = self._take()[1]
+            if t == ")":
+                return args
+            if t != ",":
+                raise Unsupported("argument list")
+
+    def _call(self, name: str):
+        if name == "IFERROR":
+            start = self.i
+            try:
+                v = self._scalar(self._cmp())
+                if self._take()[1] != ",":
+                    raise Unsupported("IFERROR")
+                self._skip_arg()
+                return v
+            except XlError:
+                self.i = start
+                self._skip_arg()
+                self._take()                            # ","
+                v = self._scalar(self._cmp())
+                self._take()                            # ")"
+                return v
+        args = self._args()
+        if name in ("SUM", "AVERAGE", "MEDIAN", "MAX", "MIN"):
+            nums = self._numbers(args)
+            if name == "SUM":
+                return sum(nums)
+            if name == "MAX":
+                return max(nums) if nums else 0.0
+            if name == "MIN":
+                return min(nums) if nums else 0.0
+            if not nums:
+                raise XlError("#DIV/0!" if name == "AVERAGE" else "#NUM!")
+            return sum(nums) / len(nums) if name == "AVERAGE" else statistics.median(nums)
+        if name == "SUMIF":
+            crit_rng, crit = args[0], self._scalar(args[1])
+            sum_rng = args[2] if len(args) > 2 else args[0]
+            return self._sumifs(sum_rng, [(crit_rng, crit)])
+        if name == "SUMIFS":
+            pairs = [(args[i], self._scalar(args[i + 1])) for i in range(1, len(args), 2)]
+            return self._sumifs(args[0], pairs)
+        if name == "ABS":
+            return abs(_num(self._scalar(args[0])))
+        if name == "ROUND":
+            return round(_num(self._scalar(args[0])), int(_num(self._scalar(args[1]))))
+        raise Unsupported(name)
+
+    def _skip_arg(self):
+        depth = 0
+        while self.i < len(self.toks):
+            t = self._peek()[1]
+            if depth == 0 and t in (",", ")"):
+                return
+            if t == "(" or self._peek()[0] == "func":
+                depth += 1
+            elif t == ")":
+                depth -= 1
+            self.i += 1
+
+    def _numbers(self, args) -> list[float]:
+        out = []
+        for a in args:
+            if isinstance(a, Range):                    # ranges: numbers only, text and blanks ignored
+                out += [float(v) for v in self.values(a) if isinstance(v, (int, float)) and not isinstance(v, bool)]
+            else:
+                out.append(_num(a))
+        return out
+
+    def _sumifs(self, sum_rng: Range, pairs) -> float:
+        if not isinstance(sum_rng, Range) or any(not isinstance(r, Range) for r, _ in pairs):
+            raise Unsupported("SUMIFS needs ranges")
+        h, w = sum_rng.shape()
+        tests = [(r, _criterion(c)) for r, c in pairs]
+        if any(r.shape() != (h, w) for r, _ in tests):
+            raise XlError("#VALUE!")
+        total = 0.0
+        for dr in range(h):
+            for dc in range(w):
+                if all(t(self.value(r.sheet, r.r1 + dr, r.c1 + dc)) for r, t in tests):
+                    v = self.value(sum_rng.sheet, sum_rng.r1 + dr, sum_rng.c1 + dc)
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        total += v
+        return total
+
+    def _scalar(self, v):
+        if isinstance(v, Range):
+            if v.shape() != (1, 1):
+                raise Unsupported("range used as a value")
+            return self.value(v.sheet, v.r1, v.c1)
+        return v
+
+
+def _num(v) -> float:
+    if v is None:
+        return 0.0
+    if isinstance(v, bool):
+        return float(v)
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return float(v.replace(",", ""))
+        except ValueError:
+            raise XlError("#VALUE!") from None
+    raise XlError("#VALUE!")
+
+
+def _text(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def _compare(a, b, op):
+    a = 0.0 if a is None and isinstance(b, (int, float)) else ("" if a is None else a)
+    b = 0.0 if b is None and isinstance(a, (int, float)) else ("" if b is None else b)
+    if isinstance(a, str) and isinstance(b, str):
+        a, b = a.lower(), b.lower()
+    elif isinstance(a, str) != isinstance(b, str):
+        return op in ("<>",) if op in ("=", "<>") else (op in (">", ">=")) == isinstance(a, str)
+    return {"=": a == b, "<>": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+
+
+def _criterion(c):
+    """Excel's SUMIF criterion: number, '=x', '<>x', '<n' ..., or text with * ? ~ wildcards, case-insensitive."""
+    if c is None:
+        c = 0.0                                          # an empty criteria cell matches zero
+    if isinstance(c, (int, float)) and not isinstance(c, bool):
+        return lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) == float(c)
+    s = str(c)
+    m = re.match(r"^(<>|<=|>=|=|<|>)(.*)$", s, re.S)
+    op, rest = (m.group(1), m.group(2)) if m else ("=", s)
+    try:
+        n = float(rest)
+    except ValueError:
+        n = None
+    if n is not None and op in ("<", ">", "<=", ">=", "=", "<>"):
+        def num_test(v):
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                return _compare(float(v), n, op)
+            return op == "<>"
+        return num_test
+    if op in ("<", ">", "<=", ">="):
+        return lambda v: isinstance(v, str) and _compare(v, rest, op)
+    pat = re.compile("^" + _wildcard(rest) + "$", re.I | re.S) if rest else None
+
+    def text_test(v):
+        if rest == "":
+            hit = v is None or v == ""
+        else:
+            hit = isinstance(v, str) and bool(pat.match(v))
+        return hit if op == "=" else not hit
+    return text_test
+
+
+def _wildcard(s: str) -> str:
+    out, i = [], 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "~" and i + 1 < len(s) and s[i + 1] in "*?~":
+            out.append(re.escape(s[i + 1]))
+            i += 2
+            continue
+        out.append(".*" if ch == "*" else "." if ch == "?" else re.escape(ch))
+        i += 1
+    return "".join(out)
+
+
+# ---- writing the results into the saved file ---------------------------------------------------------
+
+def cache_values(path: Path, wb, sheets: list[str] | None = None) -> dict:
+    """Evaluate every formula on `sheets` (default: all) and store the result in the saved file at `path`.
+    `wb` is the openpyxl workbook that was saved there (formulas, not values). Returns counts."""
+    calc = Calc(wb)
+    results: dict[str, dict[str, object]] = {}
+    stats = {"cached": 0, "errors": 0, "skipped": 0}
+    for ws in wb:
+        if sheets is not None and ws.title not in sheets:
+            continue
+        res = {}
+        for (r, c), cell in list(ws._cells.items()):
+            if not (isinstance(cell.value, str) and cell.value.startswith("=")):
+                continue
+            try:
+                v = calc.value(ws.title, r, c)
+                stats["cached"] += 1
+            except XlError as e:
+                v = e
+                stats["errors"] += 1
+            except Unsupported:
+                stats["skipped"] += 1
+                continue
+            res[f"{get_column_letter(c)}{r}"] = v
+        results[ws.title] = res
+    _inject(path, results)
+    return stats
+
+
+def _sheet_files(z: zipfile.ZipFile) -> dict[str, str]:
+    wbx = z.read("xl/workbook.xml").decode("utf8")
+    rels = z.read("xl/_rels/workbook.xml.rels").decode("utf8")
+    target = {m.group(1): m.group(2) for m in re.finditer(r'<Relationship[^>]*?Id="([^"]+)"[^>]*?Target="([^"]+)"', rels)}
+    target.update({m.group(2): m.group(1) for m in re.finditer(r'<Relationship[^>]*?Target="([^"]+)"[^>]*?Id="([^"]+)"', rels)})
+    out = {}
+    for m in re.finditer(r"<sheet\b[^>]*>", wbx):
+        tag = m.group()
+        name = re.search(r'name="([^"]*)"', tag).group(1)
+        rid = re.search(r'r:id="([^"]+)"', tag).group(1)
+        t = target[rid].lstrip("/")
+        out[_unescape(name)] = t if t.startswith("xl/") else "xl/" + t
+    return out
+
+
+def _unescape(s: str) -> str:
+    return s.replace("&quot;", '"').replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+_FCELL = re.compile(r'<c r="([A-Z]+\d+)"([^>]*)>(<f>.*?</f>|<f [^>]*>.*?</f>|<f[^>]*/>)(?:<v>[^<]*</v>|<v\s*/>)?</c>', re.S)
+
+
+def _inject(path: Path, results: dict[str, dict[str, object]]) -> None:
+    with zipfile.ZipFile(path) as z:
+        files = _sheet_files(z)
+        by_file = {files[s]: v for s, v in results.items() if s in files}
+        tmp = Path(tempfile.mkstemp(suffix=".xlsx", dir=path.parent)[1])
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
+            for item in z.infolist():
+                data = z.read(item.filename)
+                vals = by_file.get(item.filename)
+                if vals:
+                    data = _FCELL.sub(lambda m: _cell_xml(m, vals), data.decode("utf8")).encode("utf8")
+                out.writestr(item, data)
+    shutil.move(str(tmp), path)
+
+
+def _cell_xml(m: re.Match, vals: dict) -> str:
+    ref, attrs, f = m.group(1), m.group(2), m.group(3)
+    if ref not in vals:
+        return m.group()
+    v = vals[ref]
+    attrs = re.sub(r'\s+t="[^"]*"', "", attrs)
+    if isinstance(v, XlError):
+        return f'<c r="{ref}"{attrs} t="e">{f}<v>{escape(v.code)}</v></c>'
+    if isinstance(v, bool):
+        return f'<c r="{ref}"{attrs} t="b">{f}<v>{int(v)}</v></c>'
+    if isinstance(v, (int, float)):
+        return f'<c r="{ref}"{attrs}>{f}<v>{repr(float(v))}</v></c>'
+    if v is None:
+        return f'<c r="{ref}"{attrs}>{f}<v>0</v></c>'       # Excel shows a reference to a blank cell as 0
+    return f'<c r="{ref}"{attrs} t="str">{f}<v>{escape(str(v))}</v></c>'

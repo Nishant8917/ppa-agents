@@ -35,3 +35,102 @@ Conventions chosen where GT's practice was not yet confirmed. Each is configurab
   main input line (Current tax / Other expenses) so the statements still add up; the cell comment says so.
 - Expense detail rows between Total Revenue and EBITDA are not visible on GT's screenshots; the generic
   Schedule III lines are used until the real template's hidden rows are dumped.
+
+## Notes to accounts (face line -> constituents)
+- Notes are read from sheets named Notes/Schedules, or tables whose headings are "Note 12 …". Rows are grouped
+  by the note heading; "Total" rows are used only as a check.
+- A note is linked to a face line by note number (a "Note" column, or "(Note 12)" in the label); without a
+  number, by the note title matching the face label.
+- Note lines replace the face line only in years where they add up to it (Python, within rounding of 0.5 in
+  the source unit). Otherwise the face amount is kept for that year and the analyst is asked.
+- Note lines may move only to GT rows in the same statement section as the face line (e.g. Other current
+  liabilities -> Salary payables / Accrued Expenses / Unearned revenues). Operating-expense notes keep the
+  client's classification (e.g. "Other expenses" breakdown stays on Other expenses). A note line with no closer
+  GT row, or a low-confidence model suggestion, stays on the face line's row.
+- The breakdown is written as cell comments in the workbook (source cell in the notes + the lines summed);
+  nothing is written into GT's column Q, whose contents on the real template are not yet known.
+
+## Revenue segments named after the client's streams
+- GT's "Revenue Segment 1/2/3" labels are placeholders that analysts overwrite with the target's revenue streams. The Data Entry agent does the same: each distinct line mapped to revenue (a face line, or the note breakdown such as "Rendering of services" / "Sale of traded goods") is a stream, and its name is written into the segment's label cell.
+- This is the one exception to "never rename anything in the template": it only touches the three segment label cells, only if they hold a constant (never a formula), and adds a comment with the original label. Turn it off per template with `fsa: pnl: name_segments: false` in `local/template_map.yaml`.
+- Stream identity across years/files: the label without enumerators and "(Note n)", normalised, with revenue/income/sales/turnover treated as the same word; generic totals ("Revenue from operations", "Turnover") count as one stream.
+- Order: latest actual year first. More streams than free rows: the first ones get their own row, the rest share the last row ("Other: …"). A segment the analyst mapped explicitly is kept.
+- A year with only a generic total while other years have a breakdown goes on Segment 1, and the run notes say so.
+- When several files give the same year with matching totals (e.g. a face-only PDF and the same statements with notes), the most detailed source (most lines) is used.
+
+## Annual-report PDFs (Schedule III statements + notes)
+- Dates like "March 31, 2025" / "31st March, 2025" are one period (FY25 for a March year end).
+- A note number printed between the label and the figures ("Revenue from operations 21 …", "3 & 32", "6 (ii)") is the row's note reference. Only a plain single number links to a note; "6 (ii)" (part of a note) or "3 & 32" (several notes) keep the face amount.
+- Statement pages are classified by their own title (balance sheet / profit and loss / cash flow; changes in equity is not read as a balance sheet). Signature blocks and "accompanying notes" lines end a statement.
+- From the first "Notes forming part of the financial statements" page on, pages are notes. A note starts at "21. REVENUE FROM OPERATIONS"; its main breakdown ends at the first unlabelled figure line (the note total). Disaggregations after that (by segment, geography, project type) are not used for the split.
+
+## GT FSA template + Master Data sheet (Dec 2026, agreed with GT)
+- GT's FSA template file is the authority. It lives in `data/templates/` (never committed) and is picked up automatically; an upload tagged "GT template" takes precedence.
+- The workbook we produce = GT's two sheets, unchanged, plus one added sheet, **Master Data**: every client line item as reported (label, heading, figures per year in the deal unit, source file/page, review note) and the FSA line it feeds.
+- FSA input cells hold `SUMIFS` links to Master Data by FSA line, so the FSA sheets always equal Master Data. To move a line, change its FSA line (dropdown) in Master Data. Blank FSA line = not used (client totals and unused lines are listed, greyed).
+- Only these cells in GT's sheets are written: input cells that are not formulas, the first-year cell C10 on each sheet (every other year header is `=previous+1`), and the Revenue Segment 1/2/3 label cells (stream names, agreed).
+- Years: the latest actual year sits in the last actual column (G), because the first projection column is `=G10+1`; with fewer than 5 actual years the leftmost actual columns stay empty.
+- Signs: GT's formulas add every line as a positive number (Gross Margin = Revenue - COGS; PBT = EBIT + Other Income - Finance Cost; Total Tax = Current - DTA + DTL), so all values are positive magnitudes.
+- Exceptional items have no row: shown on Other Income (negative when a cost) and flagged.
+- Questions: only what blocks the work (unit unknown, balance sheet doesn't balance, PAT doesn't match, a material line fits nowhere). Low-confidence mappings, notes that don't add up and client arithmetic slips are flagged in the Review column instead.
+- Template observations (not changed by us): FSA-PL subtotals have formulas only from column F; FSA -BS rows 60/76/77 (total non-current liabilities, total current liabilities, total equity & liabilities) have no formulas, so BS Check shows a difference until GT fills them; A1:A4 show #REF!. Saving through openpyxl drops the stored printer settings (page setup); everything else round-trips.
+- Only the Data Entry agent is active in the app. The SPA reader was removed (deferred by GT); the 11-agent plan stays in `ppa/agents/specs.py` for the Agent Tracker.
+
+## Listed-company historicals and segment tables
+- Historicals for a listed company come from its published, audited filings (e.g. the year-end "Consolidated Financial Results" PDF on the company's site / BSE / NSE), saved under `data/clients/<client>/public/` and uploaded like any client file. Figures are never typed from memory. Use consolidated statements when the plan is consolidated.
+- Exchange-filing PDFs: quarter columns before the year columns are ignored (the year-ended columns are the last ones); some PDFs draw a space glyph on top of a digit ("1 7,407"), which the reader drops.
+- Revenue/results by segment (a "Segments" sheet, or a segment-wise block in a filing) are listed in Master Data as reference rows in the unit and currency the file uses (e.g. USD mn, with the file's assumed rate). They feed no FSA cell; GT's revenue rows stay in the deal currency.
+- A year marked "Actual" anywhere (e.g. the plan's P&L) is treated as actual in every statement.
+
+## Blank subtotal cells in GT's FSA-PL (decided: copy GT's own formulas)
+
+GT's FSA template has its P&L subtotal formulas (Total Revenue, Gross Margin, Total Expenses, EBITDA,
+EBITDA pre Ind AS, EBIT, PBT, Total Tax, PAT) only from the fourth actual-year column onward; the first
+three year columns are empty, so the early actual years showed line items but no totals. Agreed with the
+analyst: the writer copies each row's own formula into the *empty* cells of the same year block, shifted
+exactly as Excel's fill would. Guards: only rows that already carry a formula in that block; only cells
+that are completely empty (inputs, "Na" and text are left alone); never a formula that would point left of
+the block (a first-year "change" cell GT left blank on purpose). FSA-PL only by default; the BS is left
+as GT built it (rows with no formula at all, e.g. Total Non-Current liabilities, are not invented).
+Switch off per template with `complete_subtotals: false` under `fsa.pnl` in template_map.yaml. Every
+completed cell is listed in the run's workbook report.
+
+## Stored formula results (why the FSA sheets showed 0)
+
+openpyxl saves formulas without results. Desktop Excel with editing enabled recalculates on open, but
+Protected View (every downloaded file), Quick Look and browser/IDE previews only show stored results, so
+every FSA cell read 0. After saving, `ppa/excel/calc.py` evaluates the workbook's formulas in plain Python
+(the shapes GT's template uses: references, arithmetic, SUM/SUMIF/SUMIFS/AVERAGE/MEDIAN/MAX/MIN) and stores
+each result beside its formula. The formulas are unchanged and Excel still recalculates fully on load; a
+formula outside that scope keeps no stored result rather than a guessed one.
+
+## Plans with several cases, footnoted units, single "Net worth" lines
+
+- **Scenarios.** When one file carries the same statement more than once, labelled as cases (sheet name or
+  title: "Base case", "Bear case", "Upside scenario", "Plan summary (Base)"...), the base case feeds GT's
+  FSA; the other cases are listed in Master Data as reference rows in their own unit (heading "<Case> case
+  (not used)") and are never summed. If a case restates an actual year differently, its Review cell says
+  so. Only when no case is called "base" is the analyst asked which one to use (non-blocking).
+- **Unit in a footnote.** When nothing above a table states its unit, a note under it ("All figures in
+  ₹ lakh unless stated") is used. Each table keeps its own unit, so a file with the P&L in ₹ lakh and the
+  balance sheet in ₹ mn is converted correctly.
+- **Net worth given as one figure.** Total Equity is a subtotal in GT's template. When a file gives only the
+  total (no share capital / other equity split), it is carried in Other Equity, the same way a single "Tax"
+  line is carried in Current tax.
+- **Revenue row name.** With one revenue stream, the row takes the wording used in most years, so a plan's
+  bare "Revenue" doesn't replace the audited accounts' "Revenue from operations".
+
+## Missing BS totals, note breakdowns and explained gaps
+
+- **BS total rows with no formula.** GT's FSA-BS has no formula in Total Non-Current liabilities, Total
+  Current liabilities and Total Equity & Liabilities, so BS Check compared assets with nothing. A total row
+  that is empty in every year gets `=SUM(...)` over its component rows, in GT's own style (as Total Current
+  Assets is written), built from the catalog's subtotal definition. Never written over anything.
+- **Note breakdowns must add up exactly.** A face line is split into its note lines only if they add up to
+  within rounding (half a unit of the face figure), not the general 0.1% tolerance. Lines printed after the
+  breakdown is complete (ageing tables, disaggregation by geography) are left out: when the first k note
+  lines already equal the face amount in every year, only those are used.
+- **Gaps the client explains.** When the client's own note under a table names a one-off / exceptional item
+  for a total in the year(s) where that total differs from its lines, no question is asked. The FSA keeps
+  the total built from the lines (before the one-off); Master Data lists the difference, worked out from the
+  client's two figures, with the note quoted.

@@ -18,7 +18,9 @@ from ppa.intake.classifier import classify_sheet
 from ppa.intake.periods import Period, parse_period
 from ppa.intake.units import detect_unit
 
-DERIVED_LABEL = re.compile(r"(%|\bmargin\b|\bgrowth\b|\bratio\b|per share|\beps\b|\bdays\b|\byoy\b|\bcagr\b)", re.I)
+DERIVED_LABEL = re.compile(r"(%|(?<!gross )(?<!contribution )\bmargin\b|\bgrowth\b|\bratio\b|per share|\beps\b|\bdays\b|\byoy\b|\bcagr\b)", re.I)
+NOTE_REF = re.compile(r"\(?\s*(?:refer\s+)?note\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2})?)\s*\)?", re.I)
+NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
 KIND_CELL = re.compile(r"^\s*\(?(actuals?|audited|reported|a|projected|projections?|proj|forecast|budget|"
                        r"estimated?|e|p|f|plan)\)?\s*$", re.I)
 
@@ -32,6 +34,7 @@ class SourceRow:
     heading: str = ""
     prev_label: str = ""
     next_label: str = ""
+    note: str | None = None               # note number the row refers to ("Note 12" / Note column)
 
 
 @dataclass
@@ -47,6 +50,7 @@ class SourceTable:
     classification: str = "other"
     classification_confidence: str = "low"
     title: str = ""
+    footnotes: list[str] = field(default_factory=list)   # text printed under the table ("figures include ...")
 
     @property
     def where(self) -> str:
@@ -162,14 +166,31 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
         if n > best_n:
             best_c, best_n = c, n
 
+    # A "Note" column between the labels and the figures (Schedule III style): header says "Note",
+    # or the cells are small note numbers.
+    note_col = None
+    for c in range(best_c + 1, first_pcol):
+        head = " ".join(_text(grid[rr][c]) for rr in range(max(0, h - 1), h + 1)).lower()
+        vals = [grid[r][c] for r in range(h + 1, len(grid)) if grid[r][c] not in (None, "")]
+        small = [v for v in vals if NOTE_CELL.match(_text(v)) and 0 < float(_text(v)) < 100]
+        if "note" in head or (len(small) >= 2 and len(small) == len(vals)):
+            note_col = c
+            break
+
     texts = [_text(v) for row in original[:12] for v in row if isinstance(v, str)]
     texts += [_text(grid[r][best_c]) for r in range(min(h + 1, len(grid)))]
     unit = detect_unit(texts)
-    unit_ev = next((t for t in texts if t and detect_unit([t]) == unit), None) if unit else None
     title = next((t for t in texts if len(t) > 6), "")
+    if unit is None:
+        # no unit above the table: a footnote under it ("All figures in ₹ lakh unless stated")
+        texts = [_text(v) for r in range(h + 1, len(original)) for v in original[r]
+                 if isinstance(v, str) and parse_number(v) is None and len(v.strip()) > 12]
+        unit = detect_unit(texts)
+    unit_ev = next((t for t in texts if t and detect_unit([t]) == unit), None) if unit else None
 
     rows: list[SourceRow] = []
     heading = ""
+    trailing: list[str] = []              # text-only rows after the last figure row: footnotes
     for r in range(h + 1, len(grid)):
         label = _text(grid[r][best_c])
         if not label:
@@ -183,19 +204,31 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
         if not label:
             continue
         if not vals:
-            heading = label
+            # a repeated column header ("Particulars | FY 2024 | FY 2023") is not a heading
+            if len(_period_cells(grid[r])) < 2:
+                heading = label
+                trailing.append(label)
             continue
+        trailing = []
         if DERIVED_LABEL.search(label):
             continue
+        note = None
+        if note_col is not None and NOTE_CELL.match(_text(grid[r][note_col])):
+            note = NOTE_CELL.match(_text(grid[r][note_col])).group(1)
+        m = NOTE_REF.search(label)
+        if m:
+            note = note or m.group(1)
+            label = (label[:m.start()] + label[m.end():]).strip(" -–:,") or label
         rows.append(SourceRow(key=f"{file}|{sheet or page}|{coord(r, best_c)}", label=label, values=vals,
-                              cells=cells, heading=heading))
+                              cells=cells, heading=heading, note=note))
     for i, row in enumerate(rows):
         row.prev_label = rows[i - 1].label if i else ""
         row.next_label = rows[i + 1].label if i + 1 < len(rows) else ""
     if len(rows) < 2:
         return None
     return SourceTable(file=file, sheet=sheet, page=page, orientation="columns", unit=unit,
-                       unit_evidence=unit_ev, periods=list(labels.values()), rows=rows, title=title)
+                       unit_evidence=unit_ev, periods=list(labels.values()), rows=rows, title=title,
+                       footnotes=[x for x in trailing if len(x) > 12])
 
 
 # --------------------------------------------------------------------------- file readers
@@ -259,6 +292,13 @@ def _classify(t: SourceTable, override: str | None) -> SourceTable:
         t.classification, t.classification_confidence = override, "high"
         return t
     labels = [r.label for r in t.rows]
+    from ppa.intake.notes import looks_like_notes
+    if re.search(r"\bsegment", (t.sheet or t.title or ""), re.I):
+        t.classification, t.classification_confidence = "segments", "high"
+        return t
+    if looks_like_notes(t):
+        t.classification, t.classification_confidence = "notes", "high"
+        return t
     cls, conf = classify_sheet(t.sheet or t.title, labels, labels)
     if all(p.endswith("E") for p in t.periods) and cls in ("pnl", "bs", "other"):
         cls, conf = "projections", conf
@@ -266,50 +306,159 @@ def _classify(t: SourceTable, override: str | None) -> SourceTable:
     return t
 
 
-_PDF_PERIOD = re.compile(r"((?:FY\s?)?\b\d{4}\s?[-–]\s?\d{2,4}\b|FY\s?'?\d{2,4}\s?[AEP]?|\b(?:Mar|March)[\s-]'?\d{2,4}\b|"
+_MON = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_PDF_PERIOD = re.compile(r"(\b" + _MON + r"\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}\b|"          # March 31, 2025
+                         r"\b\d{1,2}(?:st|nd|rd|th)?\s+" + _MON + r",?\s+\d{4}\b|"          # 31 March 2025
+                         r"(?:FY\s?)?\b\d{4}\s?[-–]\s?\d{2,4}\b|FY\s?'?\d{2,4}\s?[AEP]?|\b(?:Mar|March)[\s-]'?\d{2,4}\b|"
                          r"\b31[./-]0?3[./-]\d{4}\b|\b(?:19|20)\d{2}\b)", re.I)
 _PDF_NUM = re.compile(r"\(?-?\d[\d,]*(?:\.\d+)?\)?|(?<=\s)[-–—](?=\s|$)")
+
+
+_PDF_FOOTER = re.compile(r"accompanying notes|^\s*as per our report|^\s*for and on behalf of|"
+                         r"firm registration no|\bDIN\b|^\s*(?:place|date)\s*:", re.I)
+_PDF_SEGMENT = re.compile(r"segment[- ]?wise|segment information|segment revenue|revenue by segment", re.I)
+_PDF_NOTES_PAGE = re.compile(r"notes (?:forming part of|to) (?:the )?(?:standalone |consolidated )?"
+                             r"(?:financial statements|accounts)", re.I)
+# a statement's own title line (not a phrase inside a note, e.g. "fair value through profit and loss")
+_PDF_TITLE = re.compile(r"^\s*(?:standalone |consolidated )?(?:balance sheet|statement of (?:profit|cash|changes)|"
+                        r"profit (?:and|&) loss|cash flow statement)[^.]{0,60}$", re.I)
+_PDF_NOTE_HEADING = re.compile(r"^\s*\d{1,2}\.\s+[A-Z][A-Za-z]")
+_PDF_STATEMENT = re.compile(r"statement of (?:profit|cash|changes)|balance sheet|profit and loss|cash flow", re.I)
+
+
+def _statement_kind(title: str) -> str | None:
+    """Classification from a statement page's own title; None when the title says nothing."""
+    t = title.lower()
+    if "changes in equity" in t:
+        return "other"
+    if "cash flow" in t:
+        return "cashflow"
+    if "balance sheet" in t:
+        return "bs"
+    if "profit and loss" in t or "profit & loss" in t or "income statement" in t:
+        return "pnl"
+    return None
+
+
+def _page_text(page) -> str:
+    """Page text without phantom spaces: some PDFs (e.g. exchange filings) draw a space glyph on top of a
+    digit, so "17,407" extracts as "1 7,407". A space that overlaps a visible character is dropped; real
+    spaces (in the gaps between glyphs) are kept."""
+    chars = page.chars
+    glyphs: dict[int, list[tuple[float, float]]] = {}
+    for c in chars:
+        if c.get("text", " ").strip():
+            glyphs.setdefault(round(c["top"]), []).append((c["x0"], c["x1"]))
+    def phantom(c) -> bool:
+        if c.get("text") != " ":
+            return False
+        w = max(c["x1"] - c["x0"], 0.01)
+        for k in (round(c["top"]) - 1, round(c["top"]), round(c["top"]) + 1):
+            for x0, x1 in glyphs.get(k, ()):
+                if min(x1, c["x1"]) - max(x0, c["x0"]) > 0.5 * w:
+                    return True
+        return False
+    if not any(phantom(c) for c in chars if c.get("text") == " "):
+        return page.extract_text() or ""
+    return page.filter(lambda o: o.get("object_type") != "char" or not phantom(o)).extract_text() or ""
 
 
 def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
     import pdfplumber
     out = []
+    note_heading, note_closed = "", False          # notes run across pages ("(Contd.)")
+    in_notes = False
     with pdfplumber.open(str(path)) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
-            lines = (page.extract_text() or "").splitlines()
+            lines = _page_text(page).splitlines()
             header_idx, periods = None, []
             for i, line in enumerate(lines[:40]):
                 found = [parse_period(m.group(0)) for m in _PDF_PERIOD.finditer(line)]
                 found = [p for p in found if p]
+                found = [p for k, p in enumerate(found) if p not in found[:k]]
                 if len(found) >= 2 and len(found) > len(periods):
                     header_idx, periods = i, found
             if header_idx is None:
                 continue
-            default_kind = _default_kind(" ".join(lines[:5]), None)
+            statement_page = any(_PDF_TITLE.match(l) for l in lines[:5])
+            if any(_PDF_NOTES_PAGE.search(l) for l in lines[:8]) and not statement_page:
+                in_notes = True                # every later page of the file is notes, until a statement
+            elif statement_page:
+                in_notes = False
+            is_notes = in_notes
+            default_kind = "A" if is_notes else _default_kind(" ".join(lines[:5]), None)
             labels = [p.label(default_kind) for p in periods]
             unit = detect_unit(lines[:header_idx + 2])
-            rows, heading = [], ""
-            for i, line in enumerate(lines[header_idx + 1:], start=header_idx + 2):
+            rows, heading, sub = [], "", ""
+            seg_at = None                      # index in rows where a segment-wise block starts
+            start = 0 if is_notes else header_idx + 1
+            for i, line in enumerate(lines[start:], start=start + 1):
+                if _PDF_FOOTER.search(line):
+                    break                      # signatures / "accompanying notes" / page footer
+                if not is_notes and seg_at is None and _PDF_SEGMENT.search(line):
+                    seg_at = len(rows)         # revenue / results by segment: a separate, reference table
+                    heading = line.strip()
+                    continue
+                if is_notes:
+                    if _PDF_NOTE_HEADING.match(line):
+                        note_heading, note_closed, sub = line.strip(), False, ""
+                        continue
+                    if _PDF_PERIOD.search(line):
+                        continue               # repeated column header inside a note
                 nums = list(_PDF_NUM.finditer(" " + line))
                 if len(nums) < len(labels):
                     if line.strip() and not nums:
                         heading = line.strip()
+                        sub = line.strip()
                     continue
                 tail = nums[-len(labels):]
                 label = (" " + line)[:tail[0].start()].strip(" .:")
-                label = re.sub(r"\s+\d{1,2}(?:\.\d+)?$", "", label).strip()   # drop a trailing note number
-                if not label or DERIVED_LABEL.search(label):
-                    continue
+                mnote = None
+                multi = len(nums) - len(labels) >= 2     # e.g. quarter columns before the year columns
+                if multi:
+                    label = re.sub(r"(?:\s+(?:\(?-?[\d,]+(?:\.\d+)?\)?|[-–—]))+$", "", label).strip(" .:")
+                if not label.strip("()[]-–—.,0123456789 ") or (not is_notes and _PDF_PERIOD.search(label)):
+                    continue                   # a wrapped label's figures, or a sentence quoting a date
+                if not is_notes and not multi:
+                    # trailing note number(s) -> row.note, e.g. "... 21" or "... 3 & 32" or "... 5(a)"
+                    mnote = re.search(r"\s+(\d{1,2}(?:\.\d+)?(?:\s?\([a-z]{1,4}\))?(?:\s*(?:&|,|and)\s*\d{1,2}(?:\.\d+)?(?:\s?\([a-z]{1,4}\))?)*)\s*&?$", label)
+                    if mnote:
+                        label = label[:mnote.start()].strip()
                 vals = {lab: parse_number(m.group(0)) for lab, m in zip(labels, tail)}
                 vals = {k: v for k, v in vals.items() if v is not None}
+                if is_notes:
+                    if not label:
+                        # an unlabelled figure line closes the note's main breakdown: it is the note total.
+                        # Anything after it (disaggregations, reconciliations) is a separate table.
+                        if note_heading and not note_closed and vals:
+                            rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label="Total", values=vals,
+                                                  cells={k: f"p{pno} line {i}" for k in vals}, heading=note_heading))
+                            note_closed = True
+                        continue
+                    heading = note_heading if (note_heading and not note_closed) else (sub or "")
+                if not label or DERIVED_LABEL.search(label):
+                    continue
+                note = mnote.group(1) if mnote else None
+                mref = NOTE_REF.search(label)
+                if mref:
+                    note = note or mref.group(1)
+                    label = (label[:mref.start()] + label[mref.end():]).strip(" -–:,") or label
                 rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label=label, values=vals,
-                                      cells={k: f"p{pno} line {i}" for k in vals}, heading=heading))
+                                      cells={k: f"p{pno} line {i}" for k in vals}, heading=heading, note=note))
             for j, row in enumerate(rows):
                 row.prev_label = rows[j - 1].label if j else ""
                 row.next_label = rows[j + 1].label if j + 1 < len(rows) else ""
+            seg_rows = rows[seg_at:] if seg_at is not None else []
+            rows = rows[:seg_at] if seg_at is not None else rows
+            if len(seg_rows) >= 2:
+                out.append(_classify(SourceTable(file=display_name, sheet=None, page=pno, orientation="columns",
+                                                 unit=unit, unit_evidence=None, periods=labels, rows=seg_rows,
+                                                 title=seg_rows[0].heading), "segments"))
             if len(rows) >= 2:
+                title = next((l.strip() for l in lines[:header_idx + 1] if _PDF_STATEMENT.search(l)),
+                             lines[0] if lines else "")
                 t = SourceTable(file=display_name, sheet=None, page=pno, orientation="columns", unit=unit,
                                 unit_evidence=next((l for l in lines[:header_idx + 2] if detect_unit([l])), None),
-                                periods=labels, rows=rows, title=(lines[0] if lines else ""))
-                out.append(_classify(t, None))
+                                periods=labels, rows=rows, title=title)
+                out.append(_classify(t, "notes" if is_notes else _statement_kind(title)))
     return out

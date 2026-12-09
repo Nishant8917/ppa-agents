@@ -20,7 +20,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from ppa.agents.base import Agent, AgentResult, RunContext
-from ppa.agents.registry import all_agents
+from ppa.agents.registry import active_agents
 from ppa.orchestrator.graph import paths_overlap, build_graph, downstream, readers_of, topo_order
 from ppa.state import store
 from ppa.state.models import AgentState, DealState, Question, RunEvent, now_iso
@@ -49,7 +49,7 @@ def start_run(deal_id: str, only: set[str] | None = None) -> bool:
         if t and t.is_alive():
             return False
         # Mark targets queued before the thread starts so the UI shows it on the very next render.
-        agents = all_agents()
+        agents = active_agents()
         with store.edit(deal_id) as state:
             for a in agents:
                 if a.built and (only is None or a.name in only):
@@ -62,16 +62,16 @@ def start_run(deal_id: str, only: set[str] | None = None) -> bool:
 
 
 def run_all(deal_id: str, agents: list[Agent] | None = None) -> DealState:
-    return _run(deal_id, None, agents or all_agents())
+    return _run(deal_id, None, agents or active_agents())
 
 
 def run_agent(deal_id: str, name: str, agents: list[Agent] | None = None) -> DealState:
-    return _run(deal_id, {name}, agents or all_agents())
+    return _run(deal_id, {name}, agents or active_agents())
 
 
 def rerun_downstream(deal_id: str, changed_paths: list[str],
                      agents: list[Agent] | None = None) -> DealState:
-    agents = agents or all_agents()
+    agents = agents or active_agents()
     targets = downstream(agents, readers_of(agents, changed_paths))
     return _run(deal_id, targets, agents)
 
@@ -80,7 +80,7 @@ def rerun_downstream(deal_id: str, changed_paths: list[str],
 
 def _safe_run(deal_id: str, only: set[str] | None) -> None:
     try:
-        _run(deal_id, only, all_agents())
+        _run(deal_id, only, active_agents())
     except Exception:  # surfaced through the event log; never kill the server thread silently
         state = store.load(deal_id)
         store.log_event(state, RunEvent(kind="info", message="run crashed",
@@ -98,6 +98,9 @@ def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
                      upload_dir=store.upload_dir(deal_id))
 
     state = store.load(deal_id)
+    from ppa.agents.registry import ACTIVE       # questions/status left by agents no longer in the app
+    state.questions = [q for q in state.questions if q.agent in ACTIVE or q.agent.startswith("user")]
+    state.agents = {k: v for k, v in state.agents.items() if k in ACTIVE}
     ctx.llm = LazyLLM(lambda rec: store.log_event(state, RunEvent(
         kind="llm_call", agent=rec.get("agent"), message=rec.get("purpose", ""), data=rec)))
     for n in order:
@@ -160,7 +163,9 @@ def _export(state: DealState, ctx: RunContext) -> None:
         state.output_workbook = f"{ctx.run_ts}/output.xlsx"
         state.output_report = {"summary": report.summary(), "template": report.template,
                                "written": report.written, "placeholders": report.placeholders,
-                               "skipped_formula": report.skipped_formula, "unplaced": report.unplaced}
+                               "skipped_formula": report.skipped_formula, "unplaced": report.unplaced,
+                               "renamed": report.renamed, "year_cell": report.year_cell, "notes": report.notes,
+                               "completed": report.completed}
         store.log_event(state, RunEvent(kind="info", message=report.summary()))
     except Exception as exc:
         store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
@@ -312,7 +317,7 @@ def _merge_preserving_overrides(existing: Any, new: Any) -> Any:
 def targets_after_answer(agent_name: str, changed_paths: list[str],
                          agents: list[Agent] | None = None) -> set[str]:
     """An answer re-runs the asking agent, every agent reading the answered path, and downstream."""
-    agents = agents or all_agents()
+    agents = agents or active_agents()
     return downstream(agents, {agent_name} | readers_of(agents, changed_paths))
 
 

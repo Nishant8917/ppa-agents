@@ -32,8 +32,16 @@ def synthetic_fixtures():
 
 
 # ---------------------------------------------------------------------------- recorded model answers
-MAPPING_ANSWERS = {   # what the model answered on the live run (cassette)
-    "changes in inventories of fg & wip": ("changes_in_inventories", "high"),
+MAPPING_ANSWERS = {
+    # notes to accounts (fresh case)
+    "interest on term loans": ("finance_costs", "high"),
+    "interest on working capital loans": ("finance_costs", "high"),
+    "bank charges": ("finance_costs", "high"),
+    "outstanding for more than six months": ("trade_receivables", "high"),
+    "others": ("trade_receivables", "high"),
+    "interest accrued on deposits": ("other_current_assets", "medium"),
+    "export incentives receivable": ("other_current_assets", "medium"),   # what the model answered on the live run (cassette)
+    "changes in inventories of fg & wip": ("cogs", "high"),
     "capital expenditure": ("ignore", "medium"),
     "total income": ("unmapped", "medium"),
     "total expenses": ("unmapped", "medium"),
@@ -99,3 +107,16 @@ def load_into_deal(deal_id: str, folder: str, only: list[str] | None = None):
     for f in sorted((FIXTURES / folder).iterdir()):
         if only is None or f.name in only:
             add_local_file(deal_id, f)
+
+
+def linked_value(wb, sheet: str, coord: str):
+    """Evaluate an FSA input cell: a number, or a SUMIFS link into the Master Data sheet."""
+    import re
+    from openpyxl.utils import column_index_from_string as ci
+    v = wb[sheet][coord].value
+    m = re.match(r"=SUMIFS\('([^']+)'!\$([A-Z]+)\$(\d+):\$[A-Z]+\$(\d+),'[^']+'!\$E\$\d+:\$E\$\d+,\"(.*)\"\)$", str(v))
+    if not m:
+        return v
+    md, col, r0, r1, key = wb[m.group(1)], ci(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5).lower()
+    return round(sum(md.cell(r, col).value or 0 for r in range(r0, min(r1, md.max_row) + 1)
+                     if str(md.cell(r, 5).value or "").lower() == key), 6)

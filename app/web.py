@@ -8,7 +8,7 @@ from fastapi.templating import Jinja2Templates
 
 from ppa import config
 from ppa.intake import fsa, units
-from ppa.agents.registry import all_agents
+from ppa.agents.registry import active_agents
 from ppa.orchestrator import runner
 from ppa.orchestrator.graph import build_graph, stages, topo_order
 from ppa.state.models import DealState
@@ -59,20 +59,18 @@ templates.env.globals["UNIT_LABELS"] = units.LABELS
 # Agents shown in the UI. The full pipeline stays in code (and in the Agent Tracker); the screen shows
 # only what is built for the current demo. Override with PPA_VISIBLE_AGENTS=all or a comma list.
 PLAIN = {
-    "data_entry": ("Reads the client's financial statements and fills GT's FSA P&L and balance sheet.",
+    "data_entry": ("Reads the client's financial statements, lists every line in a Master Data sheet and links GT's FSA P&L and balance sheet to it.",
                    "Client financials, business plan (Excel, CSV, PDF)"),
-    "spa_reader": ("Reads the share purchase agreement and lists what is being paid, when, and on what terms.",
-                   "SPA (PDF or Word), funds flow / closing statement"),
 }
 
 
 def visible_agents() -> set[str] | None:
-    raw = (config.setting("PPA_VISIBLE_AGENTS", "data_entry,spa_reader") or "").strip()
+    raw = (config.setting("PPA_VISIBLE_AGENTS", "data_entry") or "").strip()
     return None if raw.lower() == "all" else {x.strip() for x in raw.split(",") if x.strip()}
 
 
 def agent_board(state: DealState) -> list[dict]:
-    agents = all_agents()
+    agents = active_agents()
     by_name = {a.name: a for a in agents}
     deps = build_graph(agents)
     stage = stages(agents)
@@ -135,7 +133,9 @@ def fsa_view(state: DealState) -> dict:
                     cells.append({"v": v.value if v else None, "tip": tip,
                                   "conf": v.confidence if v else None})
             if li.is_subtotal or any(c["v"] is not None for c in cells):
-                rows.append({"label": li.label, "sub": li.is_subtotal, "cells": cells})
+                name = (fin.segment_labels or {}).get(li.id)
+                rows.append({"label": name or li.label, "gt_label": li.label if name else None,
+                             "sub": li.is_subtotal, "cells": cells})
         if any(not r["sub"] for r in rows):
             view[stmt] = rows
     bal = [round(subtotals[p].get("total_assets", 0) - subtotals[p].get("total_equity_and_liabilities", 0), 3)

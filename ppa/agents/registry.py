@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from ppa.agents.base import Agent, PlannedAgent
 from ppa.agents.data_entry.agent import DataEntryAgent
-from ppa.agents.spa_reader.agent import SpaReaderAgent
 from ppa.agents.specs import SPECS, AgentSpec
 
-BUILT: dict[str, type[Agent]] = {"data_entry": DataEntryAgent, "spa_reader": SpaReaderAgent}
+BUILT: dict[str, type[Agent]] = {"data_entry": DataEntryAgent}
+# What the app runs and shows. The other agents stay in specs.py as the plan (Agent Tracker), not in the app.
+ACTIVE = ("data_entry",)
 
 
 def _planned(spec: AgentSpec) -> Agent:
@@ -34,3 +35,7 @@ def all_agents() -> list[Agent]:
 
 def agents_by_name() -> dict[str, Agent]:
     return {a.name: a for a in all_agents()}
+
+
+def active_agents() -> list[Agent]:
+    return [a for a in all_agents() if a.name in ACTIVE]

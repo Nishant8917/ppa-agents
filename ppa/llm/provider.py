@@ -162,6 +162,11 @@ class LLMClient:
             except LLMError as exc:
                 self._log(req, record | {"ok": False, "error": str(exc)[:500],
                                          "duration_ms": int((time.monotonic() - t0) * 1000)})
+                # the per-call spending cap was hit (e.g. the first call of a session pays for Claude Code's
+                # own setup): one retry with double the cap, then give up
+                if "max_budget" in str(exc) and attempt == 1:
+                    req.max_budget_usd = 2 * (req.max_budget_usd or float(setting("LLM_MAX_BUDGET_USD_PER_CALL", "0.50")))
+                    continue
                 raise
             total_cost += raw.cost_usd or 0.0
             record |= {"model": raw.model, "cost_usd": raw.cost_usd, "input_tokens": raw.input_tokens,

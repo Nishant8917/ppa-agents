@@ -16,13 +16,15 @@ from __future__ import annotations
 
 import re
 import shutil
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.comments import Comment
+from openpyxl.formula.translate import Translator
 from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 from ppa import config
 from ppa.intake import fsa, mapper, units
@@ -43,13 +45,21 @@ class WriteReport:
     placeholders: list[str] = field(default_factory=list)
     skipped_formula: list[str] = field(default_factory=list)
     unplaced: list[str] = field(default_factory=list)      # fsa ids with values but no template row
+    renamed: list[str] = field(default_factory=list)       # segment label cells given the client's stream name
+    year_cell: str | None = None                            # the typed first-year cell that was set
+    completed: list[str] = field(default_factory=list)     # blank subtotal cells given the row's own formula
+    notes: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
-        s = f"Wrote {self.written} input cells into {self.template}"
+        s = f"Linked {self.written} input cells to Master Data in {self.template}"
         if self.placeholders:
             s += f"; {len(self.placeholders)} placeholder(s)"
         if self.skipped_formula:
             s += f"; skipped {len(self.skipped_formula)} formula cell(s)"
+        if self.completed:
+            s += f"; copied GT's subtotal formulas into {len(self.completed)} blank cell(s)"
+        if self.renamed:
+            s += f"; named {len(self.renamed)} revenue segment row(s) after the client's streams"
         if self.unplaced:
             s += f"; no template row for: {', '.join(self.unplaced)}"
         return s + "."
@@ -75,6 +85,12 @@ def _resolve_template(state: DealState, upload_dir: Path) -> Path | None:
         for base in (config.ROOT, config.DATA_DIR / "templates", config.LOCAL_DIR):
             p = (base / t) if not Path(t).is_absolute() else Path(t)
             if p.exists():
+                return p
+    # no template configured: GT's template dropped into data/templates/ is used automatically
+    tdir = config.DATA_DIR / "templates"
+    if tdir.is_dir():
+        for p in sorted(tdir.glob("*.xls[xm]")):
+            if not p.name.startswith("~$"):
                 return p
     return None
 
@@ -114,6 +130,20 @@ def _label_keys(text: str) -> list[str]:
     head = re.split(r"(?<=\w)-\s+|\s+-\s+(?=to\b|if\b)", text, maxsplit=1)[0]
     keys.append(mapper.normalise_label(head))
     return [k for i, k in enumerate(keys) if k and k not in keys[:i]]
+
+
+def _label_cell(ws, row: int, fid: str, spec: dict):
+    """The cell on `row` holding the catalogue label of line `fid` (or its row_labels override)."""
+    li = fsa.by_id().get(fid)
+    if li is None:
+        return None
+    want = set(_label_keys(li.label)) | set(_label_keys((spec.get("row_labels") or {}).get(fid, "") or ""))
+    cols = [ord(spec["label_column"].upper()) - 64] if spec.get("label_column") else range(1, 6)
+    for c in cols:
+        cell = ws.cell(row=row, column=c)
+        if isinstance(cell.value, str) and set(_label_keys(cell.value)) & want:
+            return cell
+    return None
 
 
 def _row_index(ws, stmt: str, header_row: int, spec: dict) -> dict[str, int]:
@@ -233,12 +263,161 @@ def build_default_template(path: Path, periods: list[str], target: str, unit: st
 
 
 # ----------------------------------------------------------------------------- main entry
+MASTER_SHEET = "Master Data"
+MASTER_FIRST_ROW = 7
+MASTER_LAST_ROW = 2000          # SUMIFS ranges stop here
+_YEAR_CHAIN = re.compile(r"^=\s*\$?([A-Z]{1,3})\$?(\d+)\s*\+\s*1\s*$")
+
+
+def fsa_keys() -> dict[str, str]:
+    """fsa id -> the text used in Master Data's "FSA line" column (unique; repeated GT labels get a qualifier)."""
+    labels = [li.label.lower() for li in fsa.catalog() if not li.is_subtotal and not li.writes_to]
+    out = {}
+    for li in fsa.items(inputs_only=True):
+        if li.writes_to:
+            continue
+        text = li.label                   # SUMIFS ignores case: repeated labels need a qualifier
+        if labels.count(li.label.lower()) > 1:
+            text += " (current)" if li.section.startswith("current") else " (non-current)"
+        out[li.id] = text
+    return out
+
+
+def _period_columns(ws, hrow: int, actual: list[str], proj: list[str], report: "WriteReport",
+                    blocks: dict | None = None) -> dict[str, int]:
+    """period label -> column. GT's header row holds one typed year (C10) and '=C10+1' chains; the actual
+    block ends at the LTM/YTD column, projections start after it. The latest actual year is placed in the
+    last actual column (the first projection column is that year + 1), so C10 = latest actual - (n-1)."""
+    first = None
+    chain: dict[int, int] = {}            # column -> column it adds 1 to
+    split_col = None
+    for c in range(2, min(ws.max_column, 80) + 1):
+        cell = ws.cell(row=hrow, column=c)
+        v = cell.value
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 1990 < v < 2100 and first is None:
+            first = c
+        elif isinstance(v, str) and (m := _YEAR_CHAIN.match(v)) and int(m.group(2)) == hrow:
+            chain[c] = ord(m.group(1)[-1]) - 64 if len(m.group(1)) == 1 else \
+                (ord(m.group(1)[0]) - 64) * 26 + ord(m.group(1)[1]) - 64
+        elif isinstance(v, str) and re.search(r"\b(ltm|ytd)\b", v, re.I) and split_col is None:
+            split_col = c
+    if first is None:                     # a header with readable years (generated template)
+        _, pcols = _header_row(ws, {"period_header_row": hrow})
+        out = {}
+        for c, (fy, kind) in pcols.items():
+            lab = next((p for p in actual + proj if parse_period(p).fy == fy and (kind is None or p.endswith(kind))), None)
+            if lab:
+                out[lab] = c
+        return out
+    # offsets from the first year column
+    offset = {first: 0}
+    for _ in range(len(chain) + 1):
+        for c, ref in chain.items():
+            if ref in offset and c not in offset:
+                offset[c] = offset[ref] + 1
+    act_cols = sorted(c for c in offset if split_col is None or c < split_col)
+    proj_cols = sorted(c for c in offset if split_col is not None and c > split_col)
+    if blocks is not None:
+        blocks["actual"], blocks["projected"] = act_cols, proj_cols
+    years_a = sorted({parse_period(p).fy for p in actual})
+    if len(years_a) > len(act_cols):
+        report.notes.append(f"{ws.title}: {len(years_a)} actual years but {len(act_cols)} actual columns; "
+                            f"the latest {len(act_cols)} are used.")
+        years_a = years_a[-len(act_cols):]
+    if years_a:
+        start = years_a[-1] - (len(act_cols) - 1)
+    else:
+        years_p = sorted({parse_period(p).fy for p in proj})
+        start = (years_p[0] - len(act_cols)) if years_p else None
+    if start is None:
+        return {}
+    cell = ws.cell(row=hrow, column=first)
+    if not is_formula(cell) and cell.value != start:
+        cell.value = start                 # the one typed year; every other header follows by formula
+        report.year_cell = f"{ws.title}!{cell.coordinate} = {start}"
+    year_of = {c: start + offset[c] for c in offset}
+    out = {}
+    for p in actual:
+        fy = parse_period(p).fy
+        c = next((c for c in act_cols if year_of[c] == fy), None)
+        if c:
+            out[p] = c
+    for p in proj:
+        fy = parse_period(p).fy
+        c = next((c for c in proj_cols if year_of[c] == fy), None)
+        if c:
+            out[p] = c
+        else:
+            report.notes.append(f"{ws.title}: no column for projection {p}.")
+    return out
+
+
+_REF_COL = re.compile(r"(?<![A-Za-z0-9_!'.$])\$?([A-Z]{1,3})\$?\d+(?![A-Za-z0-9_(])")
+
+
+def _complete_subtotals(ws, cols: list[int], first_row: int, report: "WriteReport") -> None:
+    """GT's template has subtotal formulas (Total Revenue, EBITDA, PAT...) only in some year columns of a
+    block. Where a row has a formula in the block, every *empty* cell of that block on the same row gets the
+    same formula, translated from the nearest formula column (as Excel's fill-left/right would). Cells that
+    hold anything (inputs, 'Na', text) are never touched; rows without any formula are left alone."""
+    if len(cols) < 2:
+        return
+    for r in range(first_row, ws.max_row + 1):
+        src = [c for c in cols if is_formula(ws.cell(row=r, column=c))]
+        if not src:
+            continue
+        for c in cols:
+            cell = ws.cell(row=r, column=c)
+            if cell.value is not None:
+                continue
+            near = min(src, key=lambda s: (abs(s - c), s))
+            origin = ws.cell(row=r, column=near)
+            f = Translator(origin.value, origin=origin.coordinate).translate_formula(cell.coordinate)
+            # a first-year 'change' formula would point at the label column: GT left it blank on purpose
+            if "#REF!" in f or any(column_index_from_string(m) < cols[0] for m in _REF_COL.findall(f)):
+                continue
+            cell.value = f
+            report.completed.append(f"{ws.title}!{cell.coordinate}")
+
+
+def _build_missing_totals(ws, stmt: str, rows: dict[str, int], cols: list[int], report: "WriteReport") -> None:
+    """A total row GT left with no formula in any year (e.g. Total Current liabilities) gets one in GT's
+    own style, =SUM over its component rows (ranges where rows are consecutive), from the catalog's
+    subtotal definition. Only when the row is empty in every year and every component row is found, and
+    only for plain sums; a cell holding anything is never touched."""
+    for li in fsa.items(stmt):
+        if not li.is_subtotal or not li.formula or li.id not in rows:
+            continue
+        r = rows[li.id]
+        if not cols or any(ws.cell(row=r, column=c).value is not None for c in cols):
+            continue
+        if any(sign < 0 for sign, _ in li.formula):
+            continue
+        parts = [rows.get(cid) for _, cid in li.formula]
+        if any(x is None for x in parts):
+            continue
+        parts = sorted(set(parts))
+        runs, start = [], parts[0]
+        for a, b in zip(parts, parts[1:] + [None]):
+            if b != a + 1:
+                runs.append((start, a))
+                start = b
+        for c in cols:
+            L = get_column_letter(c)
+            refs = ",".join(f"{L}{a}" if a == b else f"{L}{a}:{L}{b}" for a, b in runs)
+            ws.cell(row=r, column=c).value = f"=SUM({refs})"
+            report.completed.append(f"{ws.title}!{L}{r}")
+
+
 def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
+    """GT's workbook + a Master Data sheet. FSA input cells become SUMIFS links to Master Data, so the FSA
+    sheets always equal the client lines listed there. Nothing in GT's sheets is moved, renamed or
+    restyled; only input cells (never formulas), the first-year cell and the revenue segment labels."""
     fin = state.financials
-    periods = fin.periods_actual + fin.periods_estimate
+    actual, proj = list(fin.periods_actual), list(fin.periods_estimate)
+    periods = actual + proj
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tpl = _resolve_template(state, upload_dir)
-    generated = tpl is None
     if tpl is not None:
         shutil.copyfile(tpl, out_path)
         report = WriteReport(template=tpl.name)
@@ -247,68 +426,145 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
         report = WriteReport(template="generated GT-style FSA layout")
     wb = load_workbook(out_path)
     tmap = template_map()
-    style = tmap.get("placeholder_style") or {}
-    ph_fill = PatternFill("solid", fgColor=style.get("fill", "FFF2CC"))
-    prefix = style.get("comment_prefix", "PENDING: ")
-    open_q = [q for q in state.questions if q.agent == "data_entry" and not q.answer]
+    keys = fsa_keys()
+    masters = fin.master_rows or []
+
+    # Master Data: one column per period, in GT's order (actuals, then projections)
+    md = _master_sheet(wb, state, masters, periods, keys)
+    col_of_period = {p: 6 + i for i, p in enumerate(periods)}
+    have = defaultdict(set)              # fsa id -> periods with a figure in Master Data
+    for r in masters:
+        if r.get("fsa_id"):
+            have[r["fsa_id"]] |= {p for p, v in r["values"].items() if v is not None}
 
     for stmt in ("pnl", "bs"):
         spec = (tmap.get("fsa") or {}).get(stmt) or {}
         ws = _find_sheet(wb, stmt, spec)
         if ws is None:
             continue
-        hrow, pcols = _header_row(ws, spec)
+        hrow, _ = _header_row(ws, spec)
+        if not hrow:
+            hrow = spec.get("period_header_row") or 10
+        blocks: dict = {}
+        pcol = _period_columns(ws, hrow, [p for p in actual], [p for p in proj], report, blocks)
+        if tpl is not None and spec.get("complete_subtotals", stmt == "pnl"):
+            for block in ("actual", "projected"):
+                _complete_subtotals(ws, blocks.get(block) or [], hrow + 1, report)
         rows = _row_index(ws, stmt, hrow, spec)
+        if tpl is not None and spec.get("build_missing_totals", True):
+            _build_missing_totals(ws, stmt, rows, (blocks.get("actual") or []) + (blocks.get("projected") or []),
+                                  report)
         for li in fsa.items(stmt, inputs_only=True):
-            series = {**fin.historicals.get(li.id, {}), **fin.projections.get(li.id, {})}
-            if not series:
+            if li.writes_to:
                 continue
             r = rows.get(li.id)
             if r is None:
-                report.unplaced.append(li.id)
+                if have.get(li.id):
+                    report.unplaced.append(li.id)
                 continue
-            have = [p for p in periods if p in series]
-            for c, (fy, kind) in pcols.items():
-                label = next((p for p in periods if int(p[2:4]) == fy % 100 and (kind is None or p.endswith(kind))), None)
-                if label is None:
+            for p, c in pcol.items():
+                if p not in have.get(li.id, set()):
                     continue
                 cell = ws.cell(row=r, column=c)
                 ref = f"{ws.title}!{cell.coordinate}"
                 if is_formula(cell):
                     report.skipped_formula.append(ref)
                     continue
-                v = series.get(label)
-                if v is None or v.value is None:
-                    # a gap inside this line's own history/projection run -> placeholder
-                    if have and have[0] < label < have[-1] and label[-1] == have[0][-1]:
-                        cell.fill = ph_fill
-                        cell.comment = Comment(prefix + f"no value found for {li.label} {label}.", "PPA")
-                        report.placeholders.append(ref)
-                    continue
-                cell.value = round(float(v.value) * li.template_sign, 6)
-                cell.number_format = NUM_FMT
+                mcol = get_column_letter(col_of_period[p])
+                cell.value = (f"=SUMIFS('{md.title}'!${mcol}${MASTER_FIRST_ROW}:${mcol}${MASTER_LAST_ROW},"
+                              f"'{md.title}'!$E${MASTER_FIRST_ROW}:$E${MASTER_LAST_ROW},\"{keys[li.id]}\")")
+                if tpl is None:
+                    cell.number_format = NUM_FMT
                 report.written += 1
-                src = v.sources[0] if v.sources else None
-                if src:
-                    where = src.file + (f" › {src.sheet}" if src.sheet else "") + (f" {src.cell}" if src.cell else "") \
-                        + (f" p.{src.page}" if src.page and not src.sheet else "")
-                    text = f"Source: {where}\n{src.quote or ''}"
-                    if v.reasoning:
-                        text += f"\n{v.reasoning}"
-                    if len(v.sources) > 1:
-                        text += f"\n(+{len(v.sources) - 1} more source line(s))"
-                    cell.comment = Comment(text[:900], "PPA")
-        # pending questions about this statement -> note next to the header
-        stmt_q = [q for q in open_q if stmt in q.id or ("check" in q.id and stmt == "pnl")]
-        if stmt_q and hrow and generated:          # never write notes into GT's own template
-            c = ws.cell(row=max(hrow - 3, 1), column=2)
-            if c.value is None and not is_formula(c):
-                c.value = f"{len(stmt_q)} open question(s): see the Questions sheet"
-                c.fill, c.font = ph_fill, Font(italic=True)
-
-    _append_sheets(wb, state)
+        # GT's "Revenue Segment 1/2/3" labels are placeholders for the target's revenue streams
+        if stmt == "pnl" and spec.get("name_segments", True):
+            for sid, name in (fin.segment_labels or {}).items():
+                r = rows.get(sid)
+                cell = _label_cell(ws, r, sid, spec) if r else None
+                if cell is None or is_formula(cell) or not name or cell.value == name:
+                    continue
+                cell.value = name
+                report.renamed.append(f"{ws.title}!{cell.coordinate}")
     wb.save(out_path)
+    # store each formula's result too, so previews and Protected View show figures instead of 0
+    from ppa.excel import calc
+    try:
+        st = calc.cache_values(out_path, wb)
+        report.notes.append(f"Stored results for {st['cached'] + st['errors']} formula cell(s)"
+                            + (f"; {st['skipped']} left for Excel to compute" if st["skipped"] else "") + ".")
+    except Exception as exc:                       # the formulas are intact either way; Excel recalculates on open
+        report.notes.append(f"Could not store formula results ({type(exc).__name__}); open in desktop Excel.")
     return report
+
+
+def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str], keys: dict[str, str]):
+    """Every client line item: statement, label, heading, FSA line (dropdown), figures per period, source,
+    review note. Column E drives the FSA sheets; change it to move a line to another FSA row."""
+    from openpyxl.worksheet.datavalidation import DataValidation
+    name = MASTER_SHEET
+    if name in wb.sheetnames:            # never touch an existing template sheet
+        name = f"{MASTER_SHEET} (PPA)"
+    ws = wb.create_sheet(name)
+    fin = state.financials
+    unit = units.LABELS.get(fin.unit or "", fin.unit or "")
+    ws["A1"] = "Master Data: client line items feeding FSA-PL and FSA -BS"
+    ws["A1"].font = Font(bold=True, size=13)
+    ws["A2"] = f"{state.deal.target or state.deal.name} · figures in {unit} · expenses shown as positive numbers"
+    ws["A3"] = ("The FSA input cells add up this sheet by the 'FSA line' column (SUMIFS). To move a line to another "
+                "FSA row, change its FSA line; leave it blank to exclude it. Grey rows are client totals and "
+                "lines not used (shown for completeness).")
+    ws["A3"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells(start_row=3, start_column=1, end_row=4, end_column=10)
+    head = ["#", "Statement", "Client line item", "Heading in client file", "FSA line"] + \
+           [_fy_head(p) for p in periods] + ["Source", "Review"]
+    hr = MASTER_FIRST_ROW - 1
+    for i, h in enumerate(head, 1):
+        c = ws.cell(row=hr, column=i, value=h)
+        c.fill, c.font = HEAD_FILL, HEAD_FONT
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    grey = Font(color="808080", italic=True)
+    flag = PatternFill("solid", fgColor="FFF2CC")
+    src_col, rev_col = 6 + len(periods), 7 + len(periods)
+    for n, m in enumerate(masters, 1):
+        r = hr + n
+        stmt = "P&L" if m["statement"] == "pnl" else "BS"
+        ws.cell(row=r, column=1, value=n)
+        ws.cell(row=r, column=2, value=stmt)
+        ws.cell(row=r, column=3, value=m["label"])
+        ws.cell(row=r, column=4, value=m.get("heading") or None)
+        ws.cell(row=r, column=5, value=keys.get(m.get("fsa_id") or "", None))
+        for i, p in enumerate(periods):
+            v = m["values"].get(p)
+            if v is not None:
+                c = ws.cell(row=r, column=6 + i, value=round(v, 6))
+                c.number_format = NUM_FMT
+        ws.cell(row=r, column=src_col, value=m.get("sources") or None)
+        ws.cell(row=r, column=rev_col, value=m.get("review") or None)
+        if m.get("role") != "input":
+            for c in range(1, rev_col + 1):
+                ws.cell(row=r, column=c).font = grey
+        elif m.get("review"):
+            ws.cell(row=r, column=rev_col).fill = flag
+    # dropdown of FSA lines (list kept in a hidden column of this sheet)
+    lc = rev_col + 3
+    lcl = get_column_letter(lc)
+    for i, text in enumerate(keys.values(), 1):
+        ws.cell(row=i, column=lc, value=text)
+    ws.column_dimensions[lcl].hidden = True
+    dv = DataValidation(type="list", formula1=f"${lcl}$1:${lcl}${len(keys)}", allow_blank=True)
+    dv.error, dv.errorTitle = "Pick an FSA line from the list (or leave blank).", "FSA line"
+    ws.add_data_validation(dv)
+    dv.add(f"E{MASTER_FIRST_ROW}:E{MASTER_LAST_ROW}")
+    widths = [5, 9, 46, 28, 34] + [12] * len(periods) + [40, 70]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = ws.cell(row=MASTER_FIRST_ROW, column=6)
+    ws.auto_filter.ref = f"A{hr}:{get_column_letter(rev_col)}{hr + max(len(masters), 1)}"
+    return ws
+
+
+def _fy_head(p: str) -> str:
+    return f"FY{p[2:4]} " + ("Actual" if p.endswith("A") else "Projected")
 
 
 def _sheet(wb, title: str, headers: list[str], widths: list[int]):

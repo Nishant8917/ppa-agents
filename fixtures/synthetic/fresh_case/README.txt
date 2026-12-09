@@ -18,10 +18,17 @@ WHAT YOU SHOULD SEE (all in Rs million)
 Data Entry
 - Units detected: P&L and balance sheet in Rs lakh, projections in Rs crore; all converted to Rs million.
 - Actuals FY22A-FY25A, projections FY26E-FY30E.
-- FY25A revenue from operations 1,412.0; EBITDA 313.0; profit after tax 191.94.
+- FY25A Revenue Segment 1 1,430.0 (sales + export incentives); EBITDA 313.0; profit after tax 191.94.
 - Power and fuel, freight outward and administrative expenses all land in Other expenses.
 - Balance sheet balances in every year; FY25A total assets 1,366.89 (13,668.89 lakh).
 - Order book recognised as a supporting schedule (not read as financials).
+- Notes to accounts (Notes sheet) split face lines into GT's rows, e.g. Note 12 Other current liabilities ->
+  Salary payables, Accrued Expenses (expenses payable), Unearned revenues (advances from customers) and
+  Other current liabilities (statutory dues, capital creditors); Note 15 Loans and advances -> Advance Tax,
+  Prepaid Expenses, Short-term Loans and Advances, Loan Receivables; Note 5 splits depreciation from
+  amortisation of intangibles.
+- Planted error: Note 14 (Sundry debtors) is 10 lakh short in FY 2023-24 -> a question; the face amount is
+  kept for that year and the note lines are used for the other years.
 SPA Reader
 - Closing date 30 September 2025 -> suggested valuation date. 100% acquired. Locked box.
 - Upfront cash 2,150.0 (holdback 150.0 is inside it, not added), shares 200.0, deferred 250.0

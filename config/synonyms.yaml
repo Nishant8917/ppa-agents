@@ -33,24 +33,24 @@ synonyms:
     - total operating revenue
     - total revenue from operations
     - total operating income
-  cost_of_materials:
-    - cost of materials consumed
-    - cost of raw materials consumed
-    - raw materials consumed
-    - material cost
-    - cost of goods sold
+  cogs:
     - cogs
+    - cost of goods sold
     - cost of sales
     - cost of revenue
     - cost of revenues
     - direct costs
-  purchase_of_stock_in_trade:
+    - cost of materials consumed
+    - cost of raw materials consumed
+    - raw materials consumed
+    - material cost
     - purchases of stock-in-trade
     - purchase of stock in trade
     - purchase of traded goods
     - purchases of traded goods
-  changes_in_inventories:
     - changes in inventories
+    - changes in inventories of stock-in-trade
+    - changes in inventories of stock in trade
     - changes in inventories of finished goods, work-in-progress and stock-in-trade
     - changes in inventories of finished goods and work-in-progress
     - changes in inventories of finished goods and work in progress
@@ -70,16 +70,56 @@ synonyms:
     - payroll costs
     - compensation and benefits
     - manpower cost
+  subcontracting_costs:
+    - subcontracting & tp cost
+    - subcontracting cost
+    - subcontracting costs
+    - subcontracting charges
+    - sub-contracting charges
+    - outsourcing cost
+    - outsourced manpower
+    - consultancy charges
+    - professional and technical fees
+    - contract staff cost
+  selling_marketing:
+    - selling and marketing expenses
+    - selling and distribution expenses
+    - selling & distribution expenses
+    - advertisement and business promotion
+    - advertising and sales promotion
+    - business promotion expenses
+    - marketing expenses
+    - sales commission
+    - commission on sales
+  other_overheads:
+    - other overheads
+    - other overheads (general adminstration
+    - other overheads (general administration)
+    - general and administrative expenses
+    - administrative expenses
+    - administrative and other expenses
+    - selling, general and administrative expenses
+    - sg&a
+    - communication expenses
+    - travelling and conveyance
+    - travel and conveyance
+    - legal and professional charges
+    - printing and stationery
+    - insurance
+    - rates and taxes
+    - power and fuel
+    - repairs and maintenance
+  rental_expenses:
+    - rental expenses
+    - rent
+    - rent expenses
+    - lease rentals
+    - rent and hire charges
   other_expenses:
     - other expenses
     - other operating expenses
-    - administrative expenses
-    - administrative and other expenses
-    - selling and distribution expenses
-    - selling, general and administrative expenses
-    - sg&a
-    - general and administrative expenses
     - operating and other expenses
+    - miscellaneous expenses
   total_operating_expenses:
     - total operating expenses
     - total operating costs
@@ -95,11 +135,14 @@ synonyms:
     - ebitda post ind as
     - ebitda - post ind-as if actual rental expenses na
   rou_depreciation:
+    - depreciation of right-of-use assets
     - rou depreciation
     - depreciation on right-of-use assets
     - depreciation on right of use assets
     - amortisation of right-of-use assets
   rou_interest:
+    - interest on lease liability
+    - interest expense on lease liability
     - rou interest
     - interest on lease liabilities
     - finance cost on lease liabilities
@@ -108,6 +151,8 @@ synonyms:
     - ebitda pre ind as
     - ebitda- pre ind- as
   d_and_a:
+    - depreciation on tangible assets
+    - depreciation of property, plant and equipment
     - depreciation and amortisation expense
     - depreciation and amortization expense
     - depreciation and amortisation
@@ -118,6 +163,9 @@ synonyms:
     - depreciation on ppe
     - depreciation on property, plant and equipment
   amortisation:
+    - amortisation of software
+    - amortisation on intangible assets
+    - amortisation of other intangible assets
     - amortisation of intangibles
     - ammortisation of intangibles
     - amortisation of intangible assets
@@ -227,6 +275,7 @@ synonyms:
     - investment properties
     - investment property
   investments_in_associates:
+    - investment in associates/subsiday/jvs
     - investment in associates
     - investments in subsidiaries
     - investment in subsidiaries
@@ -279,12 +328,18 @@ synonyms:
     - trade receivables from related parties
     - receivables from group companies
   short_term_loans_and_advances:
+    - advances to suppliers
+    - advance to suppliers
+    - advances to vendors
+    - balances with government authorities
+    - balance with gst authorities
     - short-term loans and advances
     - short term loans and advances
     - loans and advances
     - loans (current)
     - advances recoverable
   prepaid_expenses:
+    - prepaid insurance
     - prepaid expenses
     - prepayments
   security_deposits:
@@ -296,6 +351,12 @@ synonyms:
   contract_assets:
     - contract assets
   current_tax_assets:
+    - advance tax (net of provision)
+    - advance tax (net)
+    - advance income tax (net of provision)
+    - tax deducted at source receivable
+    - tds receivable
+    - income tax refund receivable
     - current tax assets
     - advance tax
     - current tax assets (net)
@@ -319,6 +380,9 @@ synonyms:
     - deposits with banks
     - restricted cash
   loan_receivables_current:
+    - loans to employees
+    - loans to related parties
+    - inter-corporate deposits
     - loans receivable current
     - current loans
   current_investments:
@@ -421,14 +485,27 @@ synonyms:
     - trade creditors
     - payables
   accrued_expenses:
+    - expenses payable
+    - outstanding expenses
+    - accrued expenses payable
+    - provision for expenses
     - accrued expenses
     - accruals
     - accrued liabilities
   salary_payables:
+    - salary and wages payable
+    - salaries and wages payable
+    - employee dues payable
+    - salary payable
+    - wages payable
+    - bonus payable
     - salary payables
     - salaries payable
     - employee benefits payable
   unearned_revenues:
+    - income received in advance
+    - advances received from customers
+    - customer advances
     - unearned revenue
     - unearned revenues
     - deferred revenue
@@ -441,10 +518,22 @@ synonyms:
     - provision for tax
     - current tax liabilities (net)
   other_current_liabilities:
+    - statutory dues
+    - statutory liabilities
+    - gst payable
+    - tds payable
+    - creditors for capital goods
+    - capital creditors
+    - payable for capital goods
+    - security deposits received
     - other current liabilities
     - other current financial liabilities
     - statutory dues payable
   employee_obligations:
+    - provision for gratuity (current)
+    - provision for compensated absences
+    - provision for leave encashment
+    - leave encashment payable
     - employee obligations
     - employee benefit obligations
   short_term_provisions:
@@ -454,6 +543,7 @@ synonyms:
   total_current_liabilities:
     - total current liabilities
   total_equity_and_liabilities:
+    - total equity & liabilties
     - total equity and liabilities
     - total liabilities and equity
     - total liabilities and shareholders' equity

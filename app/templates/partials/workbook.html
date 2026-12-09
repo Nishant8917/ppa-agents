@@ -7,14 +7,17 @@
       {% set r = state.output_report %}
       {% if r %}
       <p class="small">{{ r.summary }}</p>
-      <p class="small muted">Every filled cell has a comment naming its source. Subtotals are live Excel formulas.
-        Extra sheets: Checks, Mapping, Questions{% if state.consideration.items %}, Consideration{% endif %}.</p>
+      <p class="small muted">GT's FSA-PL and FSA -BS are unchanged except their input cells, which now link to the
+        <b>Master Data</b> sheet (every client line item, its FSA line, figures, source and a review note).
+        Change a line's FSA line there and the FSA sheets update. GT's own formulas do the rest.</p>
+      {% if r.year_cell %}<p class="small">First year set: <span class="mono">{{ r.year_cell }}</span></p>{% endif %}
+      {% for n in r.notes or [] %}<p class="small">{{ n }}</p>{% endfor %}
       {% if r.placeholders %}<p class="small">Placeholders (yellow): <span class="mono">{{ r.placeholders | join(", ") }}</span></p>{% endif %}
       {% if r.skipped_formula %}<p class="small">Formula cells left untouched: <span class="mono">{{ r.skipped_formula[:10] | join(", ") }}</span></p>{% endif %}
       {% endif %}
     {% else %}
-      <p class="empty">No workbook yet. Run the agents: the filled FSA workbook appears here. To fill GT's own
-      template, upload it and tag it “GT template”; otherwise a GT-style FSA layout is generated.</p>
+      <p class="empty">No workbook yet. Run the agents: the filled FSA workbook appears here. GT's template in
+      <code>data/templates/</code> (or an upload tagged “GT template”) is used; nothing in it is restructured.</p>
     {% endif %}
   </div>
 </section>

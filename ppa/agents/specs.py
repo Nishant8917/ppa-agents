@@ -137,6 +137,8 @@ SPECS: list[AgentSpec] = [
             Check("Low-confidence or unmapped material line", "Question with FSA options; answer saved to "
                   "client mapping memory"),
             Check("Sheet classification low confidence", "Analyst can override in the Files panel"),
+            Check("Note to accounts does not add up to its face line", "Question; face amount kept for that "
+                  "year, note lines used for the years that add up"),
         ],
         tools=["profiler (units, periods, hidden sheets)", "classifier", "table extractor (Excel + PDF)",
                "synonym/fuzzy mapper (rapidfuzz)", "unit converter", "reconciler", "client mapping memory"],
@@ -190,7 +192,7 @@ SPECS: list[AgentSpec] = [
             Out("Suggested valuation date", "deal.valuation_date", "ISO date", "Inputs - valuation date"),
         ],
         checks=[
-            Check("SPA has no machine-readable text", "Blocking question: upload text PDF/Word", True),
+            Check("SPA has no machine-readable text", "OCR if installed; else blocking question: upload text PDF/Word", True),
             Check("No purchase price found", "Blocking question: which clause sets the price?", True),
             Check("Quote not found verbatim", "Confidence low; note listing the quotes"),
             Check("Amount not in the document as written", "Confidence medium"),

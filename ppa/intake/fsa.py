@@ -19,6 +19,8 @@ class LineItem:
     formula: tuple[tuple[int, str], ...] = ()   # ((+1, "a"), (-1, "b"), ...)
     template_sign: int = 1                      # -1: written into GT's sheet as a negative number
     fallback_input: str | None = None           # input line that carries this total when no detail is given
+    writes_to: str | None = None                # no row of its own on GT's sheet: shown on this line's row
+    write_sign: int = 1                         # sign used when shown on another line's row
 
 
 def parse_formula(expr: str) -> tuple[tuple[int, str], ...]:
@@ -39,7 +41,8 @@ def catalog() -> tuple[LineItem, ...]:
                           is_subtotal=bool(r.get("is_subtotal")),
                           formula=parse_formula(r.get("subtotal_formula", "")),
                           template_sign=-1 if int(r.get("template_sign", 1)) < 0 else 1,
-                          fallback_input=r.get("fallback_input")) for r in raw)
+                          fallback_input=r.get("fallback_input"), writes_to=r.get("writes_to"),
+                          write_sign=-1 if int(r.get("write_sign", 1)) < 0 else 1) for r in raw)
 
 
 def by_id() -> dict[str, LineItem]:
@@ -61,7 +64,7 @@ def compute_subtotals(values: dict[str, float]) -> dict[str, float]:
     return out
 
 
-EXPENSE_SECTIONS = {"operating_expenses", "tax", "d_and_a", "finance"}
+EXPENSE_SECTIONS = {"cogs", "operating_expenses", "tax", "d_and_a", "finance"}
 EXPENSE_IDS = {"exceptional_items"}
 LIABILITY_SECTIONS = {"equity", "non_current_liabilities", "current_liabilities"}
 

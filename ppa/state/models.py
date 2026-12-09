@@ -130,6 +130,9 @@ class Financials(BaseModel):
     unit: str | None = None                     # base unit the values are stored in
     checks: list[CheckResult] = []
     tables: list[dict[str, Any]] = []           # summary of every source table read
+    note_splits: list[dict[str, Any]] = []      # face lines broken down from the notes to accounts
+    segment_labels: dict[str, str] = {}         # revenue segment id -> the client's revenue stream name
+    master_rows: list[dict[str, Any]] = []      # Master Data sheet: every client line, its FSA line, figures
 
 
 class ConsiderationItem(BaseModel):

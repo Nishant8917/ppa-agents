@@ -23,9 +23,7 @@
   <div class="step-hd"><span class="step-num">1</span><h2>Upload the case files</h2></div>
   <ul class="checklist">
     <li class="{{ 'ok' if 'client_data' in roles else 'need' }}"><b>Client financials</b>: historical P&amp;L and balance sheet, plus projections if any (Excel, CSV or PDF). <span class="muted">Needed by Data Entry.</span></li>
-    <li class="{{ 'ok' if 'spa' in roles else 'need' }}"><b>SPA</b> (PDF or Word). <span class="muted">Needed by SPA Reader.</span></li>
-    <li class="{{ 'ok' if 'template' in roles else 'opt' }}"><b>GT FSA template</b>, tagged “GT template”. <span class="muted">Optional: otherwise a workbook in GT's FSA layout is generated.</span></li>
-    <li class="{{ 'ok' if 'deal_doc' in roles else 'opt' }}"><b>Funds flow / closing statement</b>, tagged “Deal document”. <span class="muted">Optional: gives payment dates.</span></li>
+    <li class="{{ 'ok' if 'template' in roles else 'opt' }}"><b>GT FSA template</b>, tagged “GT template”. <span class="muted">Optional: GT's template in <code>data/templates/</code> is used automatically.</span></li>
   </ul>
   {% include "partials/files.html" %}
 </section>
@@ -51,11 +49,9 @@
   {% include "partials/workbook.html" %}
   <div class="tabs" role="tablist">
     <button role="tab" data-tab="fsa">Financial statements{% if summary.checks_fail %}<span class="count" style="background:var(--bad-bg);color:var(--bad)">{{ summary.checks_fail }}</span>{% endif %}</button>
-    <button role="tab" data-tab="consideration">Consideration</button>
     <button role="tab" data-tab="mappings">Line mapping{% if summary.mapped_n %}<span class="count">{{ summary.mapped_n }}</span>{% endif %}</button>
   </div>
   <div class="tab-pane" data-pane="fsa">{% include "partials/fsa.html" %}</div>
-  <div class="tab-pane" data-pane="consideration">{% include "partials/consideration.html" %}</div>
   <div class="tab-pane" data-pane="mappings">{% include "partials/mappings.html" %}</div>
 </section>
 

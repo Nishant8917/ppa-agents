@@ -211,6 +211,8 @@ class DataEntryAgent(Agent):
                     raw_inputs[li.fallback_input][period].extend(entries)
                     pushed.add((li.fallback_input, period))
 
+        self._reported_beats_plan(fin_tables, raw_inputs, notes)
+
         # A plan often carries the current year as both "Actual" (P&L) and a plain year (balance sheet).
         # A year that is actual anywhere is actual everywhere: an E figure for it is relabelled A when that
         # line has no A figure, and dropped when it does.
@@ -346,6 +348,42 @@ class DataEntryAgent(Agent):
                 f"{k.replace('_', ' ')} ({n})" for k, n in found.items()) + ".")
         return AgentResult(updates={"financials": fin, "mapping_log": decisions, "supporting": supporting},
                            questions=questions, notes=notes)
+
+    # ------------------------------------------------------------------ reported statements vs plan
+    @staticmethod
+    def _reported_beats_plan(fin_tables, raw_inputs, notes) -> None:
+        """A plan's columns for a year that a reported statement also covers never feed that year.
+        A reported statement is a P&L or balance sheet table with only actual years (audited accounts);
+        a plan table mixes actuals and projections. The plan's own 'actual' or estimate column for such
+        a year is dropped for that statement, line by line, even where the plan uses a different line
+        (travel shown separately in the plan, inside other expenses in the accounts): otherwise both are
+        counted. Years the reported statements do not cover (older actuals, projections) keep the plan."""
+        reported = {(t.classification, p[2:4]) for t in fin_tables
+                    if t.classification in ("pnl", "bs") and t.periods and not any(p.endswith("E") for p in t.periods)
+                    for p in t.periods}
+        plan_rows = {r.key for t in fin_tables if any(p.endswith("E") for p in t.periods)
+                     and any(p.endswith("A") for p in t.periods) or t.classification == "projections"
+                     for r in t.rows}
+        if not reported or not plan_rows:
+            return
+        dropped: dict[str, set[str]] = defaultdict(set)
+        by_id = fsa.by_id()
+        for fid, per in raw_inputs.items():
+            stmt = by_id[fid].statement if fid in by_id else None
+            for p in list(per):
+                if (stmt, p[2:4]) not in reported:
+                    continue
+                keep = [e for e in per[p] if getattr(e[3], "key", None) not in plan_rows]
+                if len(keep) < len(per[p]):
+                    dropped[stmt].add(f"FY{p[2:4]}")
+                    if keep:
+                        per[p] = keep
+                    else:
+                        del per[p]
+        for stmt, years in sorted(dropped.items()):
+            notes.append(f"Plan figures for {', '.join(sorted(years))} not used in the "
+                         f"{'P&L' if stmt == 'pnl' else 'balance sheet'}: the reported statements cover "
+                         f"{'that year' if len(years) == 1 else 'those years'}.")
 
     # ------------------------------------------------------------------ Master Data sheet
     @staticmethod

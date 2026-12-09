@@ -1,0 +1,74 @@
+"""Period headers in client workbooks: merged Actuals/Projections bands, partial-year columns, hidden
+columns, date headers and units carried by the sheet name. Synthetic workbooks only."""
+from datetime import datetime
+
+from openpyxl import Workbook
+
+from ppa.intake.tables import tables_from_file
+
+
+def _plan(path, hide_partial=True):
+    wb = Workbook()
+    pl = wb.active
+    pl.title = "P&L (INR Cr)"
+    pl.append(["Example Co - statement of profit and loss"])
+    pl.append(["INR crore"])
+    pl.append([None, "Actuals", None, None, None, "Projections", None])
+    pl.append([None, "FY23", "FY24", "FY25", "FY25 (Q3 est.)", "FY26E", "FY27E"])
+    pl.append(["Revenue from operations", 100, 110, 120, 118, 130, 140])
+    pl.append(["Employee benefit expenses", 50, 55, 60, 59, 65, 70])
+    pl.merge_cells("B3:D3")
+    pl.merge_cells("F3:G3")
+    if hide_partial:
+        pl.column_dimensions["E"].hidden = True
+    bs = wb.create_sheet("BS (INR Cr)")
+    bs.append(["Balance sheet as at"])
+    bs.append([None] + [datetime(y, 3, 31) for y in (2023, 2024, 2025, 2026, 2027)])
+    bs.append(["Trade receivables", 10, 11, 12, 13, 14])
+    bs.append(["Trade payables", 5, 6, 7, 8, 9])
+    wb.save(path)
+    return path
+
+
+def test_merged_actuals_band_covers_every_year_it_spans(tmp_path):
+    tables, notes = tables_from_file(_plan(tmp_path / "plan.xlsx"), "plan.xlsx")
+    pl = next(t for t in tables if t.sheet.startswith("P&L"))
+    assert pl.periods == ["FY23A", "FY24A", "FY25A", "FY26E", "FY27E"]
+    rev = next(r for r in pl.rows if r.label == "Revenue from operations")
+    assert rev.values["FY24A"] == 110 and rev.values["FY25A"] == 120        # not the hidden estimate
+    assert any("hidden column" in n for n in notes)
+
+
+def test_partial_year_column_is_not_a_full_year(tmp_path):
+    tables, _ = tables_from_file(_plan(tmp_path / "plan.xlsx", hide_partial=False), "plan.xlsx")
+    pl = next(t for t in tables if t.sheet.startswith("P&L"))
+    assert pl.periods == ["FY23A", "FY24A", "FY25A", "FY26E", "FY27E"]
+    rev = next(r for r in pl.rows if r.label == "Revenue from operations")
+    assert rev.values["FY25A"] == 120
+
+
+def test_date_headers_take_unit_from_sheet_name_and_marks_from_sibling_sheet(tmp_path):
+    tables, _ = tables_from_file(_plan(tmp_path / "plan.xlsx"), "plan.xlsx")
+    bs = next(t for t in tables if t.sheet.startswith("BS"))
+    assert bs.unit == "INR_crore" and "sheet name" in bs.unit_evidence
+    # 31-03-2023 ... 31-03-2027; FY26 and FY27 are projections on the P&L sheet of the same workbook
+    assert bs.periods == ["FY23A", "FY24A", "FY25A", "FY26E", "FY27E"]
+    tr = next(r for r in bs.rows if r.label == "Trade receivables")
+    assert tr.values["FY27E"] == 14
+
+
+def test_marks_are_not_copied_when_the_workbook_never_marks_actuals(tmp_path):
+    wb = Workbook()
+    a = wb.active
+    a.title = "Plan"
+    a.append([None, "FY25E", "FY26E"])
+    a.append(["Revenue", 1, 2])
+    a.append(["Costs", 1, 1])
+    b = wb.create_sheet("BS")
+    b.append([None, "31-03-2024", "31-03-2025"])
+    b.append(["Trade receivables", 3, 4])
+    b.append(["Trade payables", 1, 2])
+    wb.save(tmp_path / "x.xlsx")
+    tables, _ = tables_from_file(tmp_path / "x.xlsx", "x.xlsx")
+    bs = next(t for t in tables if t.sheet == "BS")
+    assert bs.periods == ["FY24A", "FY25A"]

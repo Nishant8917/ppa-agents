@@ -284,7 +284,8 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
 def _default_kind(name: str, override: str | None) -> str:
     if override == "projections":
         return "E"
-    return "E" if re.search(r"projection|forecast|budget|plan|bp\b|pfi", name, re.I) else "A"
+    # whole words: "Property, plant and equipment" on a statement page is not a plan
+    return "E" if re.search(r"\b(?:projections?|forecasts?|budgets?|plans?|bp|pfi)\b", name, re.I) else "A"
 
 
 def _classify(t: SourceTable, override: str | None) -> SourceTable:

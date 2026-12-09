@@ -227,6 +227,11 @@ class DataEntryAgent(Agent):
                          "elsewhere in the files.")
 
         conflicts = []
+        # tables that carry the statement's own totals (PBT, total assets...): the face of the accounts
+        statement_groups = {f"{t.file}|{t.sheet or t.page}" for t in fin_tables if any(
+            (d := row_map.get(r.key)) and d.fsa_id in fsa.by_id() and fsa.by_id()[d.fsa_id].is_subtotal
+            for r in t.rows)}
+        same_doc_picks: list[str] = []
         rev_chosen: dict[str, list] = {}
         used_entries: list[tuple[str, str, list]] = []      # (fsa id, period, entries) -> Master Data
         for fid, per in list(raw_inputs.items()):
@@ -236,7 +241,7 @@ class DataEntryAgent(Agent):
                     by_table[getattr(e[3], "group", None) or (e[1].file + "|" + str(e[1].sheet or e[1].page))].append(e)
                 # the same year can come from several files (e.g. face-only and with-notes copies): when the
                 # totals agree, use the most detailed one (most lines, e.g. the note breakdown)
-                groups = sorted(by_table.values(), key=lambda g: -len(g))
+                groups = self._one_figure_per_document(by_table, statement_groups, fid, period, same_doc_picks)
                 chosen = groups[0]
                 if len(groups) > 1:
                     totals = [sum(e[0] for e in g) for g in groups]
@@ -284,6 +289,10 @@ class DataEntryAgent(Agent):
             periods_e = [p for p in periods_e if p not in dropped]
             notes.append(f"Projection columns for {', '.join(dropped)} ignored: actuals exist for those years.")
 
+        if same_doc_picks:
+            notes.append(f"{len(same_doc_picks)} figure(s) appear on more than one page of the same document with "
+                         "different amounts (a statement line and a line of its note): the statement page is used, "
+                         "e.g. " + ", ".join(same_doc_picks[:3]) + ".")
         for fid, period, groups, totals in conflicts:
             if period in dropped:
                 continue
@@ -346,6 +355,29 @@ class DataEntryAgent(Agent):
                 f"{k.replace('_', ' ')} ({n})" for k, n in found.items()) + ".")
         return AgentResult(updates={"financials": fin, "mapping_log": decisions, "supporting": supporting},
                            questions=questions, notes=notes)
+
+    @staticmethod
+    def _one_figure_per_document(by_table, statement_groups, fid, period, picks) -> list:
+        """Groups of entries for one FSA line and year, one per source table, most detailed first. Tables of
+        the same document never conflict with each other when only one of them is a statement: where they
+        disagree (a statement line and one line of its note, a note page read as a table) the statement page
+        wins and no question is asked. Two statements of one document that disagree (standalone and
+        consolidated, management and audited sheets) and different files are left for the conflict question."""
+        by_file: dict[str, list] = defaultdict(list)
+        for key, g in by_table.items():
+            by_file[g[0][1].file].append((key, g))
+        out = []
+        for file, gs in by_file.items():
+            gs.sort(key=lambda kg: -len(kg[1]))
+            totals = [sum(e[0] for e in g) for _, g in gs]
+            stmt = [g for k, g in gs if k in statement_groups]
+            if len(gs) > 1 and len(stmt) == 1 and not all(reconcile.close(totals[0], x) for x in totals[1:]):
+                # exactly one of them is a statement: the others are its notes or schedules
+                out.append(stmt[0])
+                picks.append(f"{fsa.by_id()[fid].label} {period}")
+            else:
+                out.extend(g for _, g in gs)
+        return sorted(out, key=lambda g: -len(g))
 
     # ------------------------------------------------------------------ Master Data sheet
     @staticmethod

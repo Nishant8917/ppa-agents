@@ -22,8 +22,11 @@ DERIVED_LABEL = re.compile(r"(%|(?<!gross )(?<!contribution )\bmargin\b|\bgrowth
 NOTE_REF = re.compile(r"\(?\s*(?:refer\s+)?note\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2})?)\s*\)?", re.I)
 NOTE_CELL = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s*$")
 # a balance sheet heading that says which side of the 12-month line the rows below it sit on
-SECTION_HEAD = re.compile(r"\b(?:non[\s-]?current|current)\b(?!\s+(?:tax|maturit|portion|investments?\b))", re.I)
-SECTION_END = re.compile(r"^\s*(?:equity|shareholders'? funds|equity and liabilities|liabilities)\s*$", re.I)
+SECTION_HEAD = re.compile(r"\b(?:non[\s-]?current|long[\s-]?term|current)\b(?!\s+(?:tax|maturit|portion|investments?\b))",
+                          re.I)
+# a heading that leaves both sides ('Equity', "Stockholders' equity", 'Liabilities'), and a total that closes one
+SECTION_END = re.compile(r"\bequity\b|\bshareholders'? funds\b|^\s*liabilities\s*:?\s*$", re.I)
+SECTION_TOTAL = re.compile(r"^\s*total\b.*\b(?:current|long[\s-]?term)\b", re.I)
 KIND_CELL = re.compile(r"^\s*\(?(actuals?|audited|reported|a|projected|projections?|proj|forecast|budget|"
                        r"estimated?|e|p|f|plan)\)?\s*$", re.I)
 
@@ -212,7 +215,7 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
             if len(_period_cells(grid[r])) < 2:
                 heading = label
                 trailing.append(label)
-                section = label if SECTION_HEAD.search(label) else ("" if SECTION_END.match(label) else section)
+                section = label if SECTION_HEAD.search(label) else ("" if SECTION_END.search(label) else section)
             continue
         trailing = []
         if DERIVED_LABEL.search(label):
@@ -226,6 +229,8 @@ def _extract_across(grid, h, file, sheet, page, coord, default_kind, original) -
             label = (label[:m.start()] + label[m.end():]).strip(" -–:,") or label
         rows.append(SourceRow(key=f"{file}|{sheet or page}|{coord(r, best_c)}", label=label, values=vals,
                               cells=cells, heading=heading, note=note, section=section))
+        if SECTION_TOTAL.match(label):
+            section = ""          # 'Total current assets' closes the section; what follows is not under it
     for i, row in enumerate(rows):
         row.prev_label = rows[i - 1].label if i else ""
         row.next_label = rows[i + 1].label if i + 1 < len(rows) else ""
@@ -416,7 +421,7 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                         heading = line.strip()
                         sub = line.strip()
                         section = (heading if SECTION_HEAD.search(heading) else
-                                   ("" if SECTION_END.match(heading) else section))
+                                   ("" if SECTION_END.search(heading) else section))
                     continue
                 tail = nums[-len(labels):]
                 label = (" " + line)[:tail[0].start()].strip(" .:")
@@ -453,6 +458,8 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 rows.append(SourceRow(key=f"{display_name}|p{pno}|L{i}", label=label, values=vals,
                                       cells={k: f"p{pno} line {i}" for k in vals}, heading=heading, note=note,
                                       section=section))
+                if SECTION_TOTAL.match(label):
+                    section = ""
             for j, row in enumerate(rows):
                 row.prev_label = rows[j - 1].label if j else ""
                 row.next_label = rows[j + 1].label if j + 1 < len(rows) else ""

@@ -100,3 +100,34 @@ def test_non_current_income_tax_asset_stays_non_current(tmp_path, model):
     assert h["current_tax_assets"]["FY26A"].value == 18
     assert h["other_non_current_assets"]["FY26A"].value == 66
     assert all(c.status == "pass" for c in s.financials.checks if c.id.startswith(("bal:", "sub:total_")))
+
+
+def test_section_ends_at_its_total_and_at_equity():
+    from ppa.intake.tables import extract_grid
+    grid = [["Particulars", "FY24", "FY25"], ["Current assets:"], ["Cash", 10, 12], ["Receivables", 20, 22],
+            ["Total current assets", 30, 34], ["Property and equipment, net", 50, 55], ["Goodwill", 40, 40],
+            ["Current liabilities:"], ["Accounts payable", 15, 16], ["Total current liabilities", 15, 16],
+            ["Long-term debt", 60, 58], ["Stockholders' equity"], ["Common stock", 1, 1], ["Retained earnings", 44, 55]]
+    t = extract_grid(grid, "f.xlsx", "BS", None, lambda r, c: f"{chr(65 + c)}{r + 1}")
+    sec = {r.label: r.section for r in t.rows}
+    assert sec["Receivables"] == "Current assets:" and sec["Goodwill"] == "" and sec["Long-term debt"] == ""
+    assert sec["Retained earnings"] == ""
+
+
+def test_lines_after_the_exceptional_block_are_not_exceptional(tmp_path, model):
+    wb = Workbook()
+    pl = wb.active
+    pl.title = "Statement of profit and loss"
+    pl.append(["Example Co statement of profit and loss (INR crore)"])
+    pl.append([None, "FY25", "FY26"])
+    for row in (["Revenue from operations", 1000, 1100], ["Other expenses", 700, 760],
+                ["Exceptional items"], ["Impairment of an investment", 0, 30], ["Profit before tax", 300, 310],
+                ["Current tax", 70, 75], ["Tax relating to earlier years", 3, 5], ["Profit for the year", 227, 230]):
+        pl.append(row)
+    wb.save(tmp_path / "e.xlsx")
+    store.create_deal(DealMeta(id="e2", name="Example", base_unit="INR_crore"))
+    add_local_file("e2", tmp_path / "e.xlsx")
+    s = runner.run_agent("e2", "data_entry")
+    m = {d.source_label: d.fsa_id for d in s.mapping_log}
+    assert m["Impairment of an investment"] == "exceptional_items"
+    assert m["Tax relating to earlier years"] != "exceptional_items"

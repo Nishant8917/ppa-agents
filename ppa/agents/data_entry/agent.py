@@ -213,8 +213,8 @@ class DataEntryAgent(Agent):
                     raw_inputs[li.fallback_input][period].extend(entries)
                     pushed.add((li.fallback_input, period))
 
-
         self._lease_lines_counted_once(raw_inputs, notes)
+
         # A plan often carries the current year as both "Actual" (P&L) and a plain year (balance sheet).
         # A year that is actual anywhere is actual everywhere: an E figure for it is relabelled A when that
         # line has no A figure, and dropped when it does.
@@ -372,6 +372,8 @@ class DataEntryAgent(Agent):
                 main_groups, lease_groups = {group(e) for e in main}, {group(e) for e in lease}
                 if main_groups & lease_groups or len(main) != 1:
                     continue          # same table (shown separately), or the statement line is already split
+                if p.endswith("E") or {e[1].file for e in lease} != {main[0][1].file}:
+                    continue          # a plan's interest may exclude leases; a lease note explains its own report
                 if re.search(r"\b(other than|excluding|excl\.?|net of)\b", main[0][3].label, re.I):
                     continue          # the statement line already leaves leases out
                 amount = sum(e[0] for e in lease)
@@ -762,6 +764,15 @@ class DataEntryAgent(Agent):
             counts: dict[str, int] = defaultdict(int)
             for r in t.rows:
                 counts[mapper.normalise_label(r.label)] += 1
+            # rows under an 'Exceptional item(s)' heading, up to the first total or profit line after it
+            exceptional, open_, last_heading = set(), False, None
+            for r in t.rows:
+                if r.heading != last_heading:
+                    last_heading, open_ = r.heading, bool(re.search(r"\bexceptional\b", r.heading or "", re.I))
+                if reconcile.TOTAL_LABEL.match(r.label) or reconcile.RESULT_LABEL.match(r.label):
+                    open_ = False
+                elif open_:
+                    exceptional.add(r.key)
             for row in t.rows:
                 # The same label twice in one table ("Borrowings" under non-current and current
                 # liabilities) is decided by its heading, never by the bare label.
@@ -784,8 +795,7 @@ class DataEntryAgent(Agent):
                         decisions.append(d)
                         continue
                 m = mapper.deterministic_match(label_key, hint, memory) if label_key else None
-                if (m is None and hint in ("pnl", None) and re.search(r"\bexceptional\b", row.heading or "", re.I)
-                        and not (reconcile.TOTAL_LABEL.match(row.label) or reconcile.RESULT_LABEL.match(row.label))):
+                if m is None and hint in ("pnl", None) and row.key in exceptional:
                     # a line printed under the statement's 'Exceptional item(s)' heading is that exceptional item
                     m = mapper.Match("exceptional_items", "synonym", "high",
                                      f"Listed under '{row.heading}' on the statement.")
@@ -820,7 +830,7 @@ class DataEntryAgent(Agent):
         sec = (getattr(row, "section", "") or "").lower()
         if li is None or li.is_subtotal or li.statement != "bs" or not sec:
             return d
-        non_current = bool(re.search(r"non[\s-]?current", sec))
+        non_current = bool(re.search(r"non[\s-]?current|long[\s-]?term", sec))
         side = "assets" if li.section.endswith("assets") else ("liabilities" if li.section.endswith("liabilities") else None)
         if side is None or li.section.startswith("non_current") == non_current:
             return d

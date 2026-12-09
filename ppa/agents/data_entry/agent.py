@@ -590,6 +590,10 @@ class DataEntryAgent(Agent):
             li = fsa.by_id().get(d.fsa_id or "") if d else None
             if li is None or li.is_subtotal:
                 continue
+            if self._is_movement_schedule(blk, row):
+                notes.append(f"{blk.ref} of '{row.label}' is a movement schedule (it opens with last year's "
+                             "balance), not a breakdown: the face amount is used.")
+                continue
             face_unit = table_units.get(t.where)
             note_unit = blk.table.unit or face_unit
             if face_unit is None or note_unit is None:
@@ -628,15 +632,22 @@ class DataEntryAgent(Agent):
                     seen[(li.id, mapper.normalise_label(segments.clean(sub.label)))] = (fid, conf, why, method)
                     subs.append((sub, self._decision(sub, blk.table, fid, method, conf,
                                                      f"{blk.ref} of '{row.label}': {why}", li.statement)))
-            # does the note add up to the face, period by period? Only rounding is allowed: a note that is
-            # off by more than half a unit of the face figure is not the same amount.
+            # only lines that land on an FSA input line can replace the face amount: a line left unmapped or
+            # ignored would drop out of the statement, so it never counts towards the note adding up
+            by_id = fsa.by_id()
+            subs = [(sb, sd) for sb, sd in subs if sd.fsa_id in by_id and not by_id[sd.fsa_id].is_subtotal]
+            # do the mapped lines add up to the face, period by period? Within checks.yaml tolerance, and never
+            # less than rounding (half a unit of the face figure)
             ok, note_sum, mismatch = set(), {}, {}
             tol = units.convert(0.5, face_unit, base_unit)
 
+            def same(a, b):
+                return reconcile.close(abs(a), abs(b), scale_abs=tol)
+
             def adds_up(lines, p, fv):
                 vals = [sb.values[p] for sb, _ in lines if p in sb.values]
-                return bool(vals) and abs(abs(units.convert(sum(vals), note_unit, base_unit))
-                                          - abs(units.convert(fv, face_unit, base_unit))) <= tol
+                return bool(vals) and same(units.convert(sum(vals), note_unit, base_unit),
+                                           units.convert(fv, face_unit, base_unit))
             # lines printed after the breakdown is complete (an ageing table, a maturity analysis) are not part
             # of it: when the first k lines already equal the face amount in every year, the rest are left out
             face_ps = [p for p in row.values if any(p in sb.values for sb, _ in subs)]
@@ -655,7 +666,7 @@ class DataEntryAgent(Agent):
                 ns = units.convert(sum(vals), note_unit, base_unit)
                 fb = units.convert(fv, face_unit, base_unit)
                 note_sum[p] = ns
-                if abs(abs(ns) - abs(fb)) <= tol:
+                if same(ns, fb):
                     ok.add(p)
                 else:
                     mismatch[p] = (ns, fb)
@@ -685,6 +696,21 @@ class DataEntryAgent(Agent):
                            "values": {p: round(units.convert(v, note_unit, base_unit), 4) for p, v in s.values.items()}}
                           for s, sd in subs]})
         return plans, views
+
+    @staticmethod
+    def _is_movement_schedule(blk, row) -> bool:
+        """A roll-forward (opening balance, additions, disposals, closing) adds up to the face amount but its
+        lines are movements, not parts of the balance. Told from the figures: its first line equals the face
+        amount of the year before, in every year where both are given."""
+        first = blk.lines[0].values if blk.lines else {}
+        hits = 0
+        for p, v in first.items():
+            prev = f"FY{int(p[2:4]) - 1:02d}{p[-1]}"
+            if prev in row.values:
+                if abs(abs(v) - abs(row.values[prev])) > 0.5:
+                    return False
+                hits += 1
+        return hits > 0 and any(v for v in first.values())
 
     # ------------------------------------------------------------------ supporting schedules
     @staticmethod

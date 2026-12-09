@@ -20,7 +20,7 @@ from ppa.intake import mapper
 from ppa.intake.reconcile import TOTAL_LABEL
 from ppa.intake.tables import SourceRow, SourceTable
 
-HEADING = re.compile(r"^\s*(?:note|schedule)?\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2})?)\s*[:.)\-–]?\s+(\S.*)$", re.I)
+HEADING = re.compile(r"^\s*(?:note|schedule)?\s*(?:no\.?\s*)?(\d{1,2}(?:\.\d{1,2}){0,3})\s*[:.)\-–]?\s+(\S.*)$", re.I)
 EXPLICIT = re.compile(r"^\s*(?:note|schedule)\s*(?:no\.?\s*)?\d", re.I)
 NOTES_NAME = re.compile(r"\b(notes?|schedules?)\b", re.I)
 
@@ -54,23 +54,69 @@ def looks_like_notes(t: SourceTable) -> bool:
 
 
 def blocks(tables: list[SourceTable]) -> list[NoteBlock]:
+    """Note blocks: the lines of one note heading up to each total row. A note often holds several
+    breakdowns, each closed by its own total (non-current, then current; or one per face line), and a total
+    may close several earlier breakdowns at once ('Total non-current investments' after four sub-totals).
+    A total takes the run of lines, and of the breakdowns just before it, that adds up to it (in code);
+    a total row is never one of the lines. A heading's last row that equals the sum of the rows above it is
+    its total even when it is not labelled 'Total'."""
     out: list[NoteBlock] = []
     for t in tables:
-        cur: NoteBlock | None = None
+        groups: list[list[SourceRow]] = []
         for row in t.rows:
-            if cur is None or row.heading != cur.heading:
-                num, title = parse_heading(row.heading)
-                cur = NoteBlock(table=t, heading=row.heading, number=num, title=title)
-                out.append(cur)
-            if TOTAL_LABEL.match(row.label):
-                cur.total = row
-            else:
-                cur.lines.append(row)
+            if not groups or row.heading != groups[-1][0].heading:
+                groups.append([])
+            groups[-1].append(row)
+        for rows in groups:
+            num, title = parse_heading(rows[0].heading)
+            out.extend(_split_at_totals(t, rows, num, title))
     return [b for b in out if len(b.lines) >= 2 and (b.number or b.title)]
 
 
+def _adds_up(lines: list[SourceRow], total: SourceRow) -> bool:
+    ps = [p for p, v in total.values.items() if v is not None]
+    if not ps or not lines:
+        return False
+    for p in ps:
+        vals = [r.values.get(p) for r in lines]
+        if any(v is None for v in vals) or abs(sum(vals) - total.values[p]) > 0.5 + 1e-9 * abs(total.values[p]):
+            return False
+    return True
+
+
+def _split_at_totals(t: SourceTable, rows: list[SourceRow], num, title) -> list[NoteBlock]:
+    if rows and not any(TOTAL_LABEL.match(r.label) for r in rows) and len(rows) >= 3 and _adds_up(rows[:-1], rows[-1]):
+        return [NoteBlock(table=t, heading=rows[0].heading, number=num, title=title, lines=rows[:-1], total=rows[-1])]
+    done: list[NoteBlock] = []           # closed breakdowns not yet inside a larger total, most recent last
+    found: list[NoteBlock] = []          # every breakdown, the parts of a larger total included
+    cur: list[SourceRow] = []
+    for row in rows:
+        # a total is a row labelled so, or one that equals the sum of the lines since the last total
+        if not TOTAL_LABEL.match(row.label) and not (len(cur) >= 2 and _adds_up(cur, row)):
+            cur.append(row)
+            continue
+        lines = None
+        for k in range(0, len(done) + 1):        # this run alone, then with the breakdowns just before it
+            cand = [ln for b in done[len(done) - k:] for ln in b.lines] + cur
+            if _adds_up(cand, row):
+                lines, done = cand, done[:len(done) - k]
+                break
+        if lines is None:
+            lines = cur
+        b = NoteBlock(table=t, heading=row.heading, number=num, title=title, lines=lines, total=row)
+        done.append(b)
+        found.append(b)
+        cur = []
+    if cur:
+        found.append(NoteBlock(table=t, heading=rows[0].heading, number=num, title=title, lines=cur))
+    return found
+
+
 def link(face_tables: list[SourceTable], note_blocks: list[NoteBlock]) -> dict[str, NoteBlock]:
-    """face row key -> the note block that breaks it down."""
+    """face row key -> the note block that breaks it down. By note number (a "Note" column or "(Note 12)"
+    in the label), else by the note's title matching the face label. Where one note holds several
+    breakdowns (non-current and current), the one whose total equals the face amount is used; with none
+    equal, a note with a single breakdown is still linked (and flagged when it does not add up)."""
     by_num: dict[str, list[NoteBlock]] = {}
     for b in note_blocks:
         if b.number:
@@ -79,7 +125,7 @@ def link(face_tables: list[SourceTable], note_blocks: list[NoteBlock]) -> dict[s
     used: set[int] = set()
     for t in face_tables:
         for row in t.rows:
-            if row.note and not re.fullmatch(r"\d{1,2}(?:\.\d{1,2})?", row.note.strip()):
+            if row.note and not re.fullmatch(r"\d{1,2}(?:\.\d{1,2}){0,3}", row.note.strip()):
                 continue      # "6 (ii)" / "3 & 32": only part of a note, or several notes; keep the face amount
             cands = by_num.get((row.note or "").strip(), [])
             if not cands:
@@ -88,10 +134,37 @@ def link(face_tables: list[SourceTable], note_blocks: list[NoteBlock]) -> dict[s
                          fuzz.token_sort_ratio(mapper.normalise_label(b.title), n) >= 92)]
             cands = [b for b in cands if id(b) not in used]
             cands = [b for b in cands if b.total] or cands     # the note's main table ends in its total
-            if not cands:
+            same_file = [b for b in cands if b.table.file == t.file]   # a note explains its own document
+            if not same_file:
                 continue
-            same_file = [b for b in cands if b.table.file == t.file]
-            b = (same_file or cands)[0]
+            equal = [b for b in same_file if _same_amount(b, row)]
+            if equal:
+                b = equal[0]
+            elif len({(b.table.file, b.heading) for b in same_file}) == 1 and len(same_file) == 1:
+                b = same_file[0]
+            else:
+                continue
             out[row.key] = b
             used.add(id(b))
     return out
+
+
+def _same_amount(b: NoteBlock, row: SourceRow) -> bool:
+    """The block's total (else the sum of its lines) equals the face amount in every shared year, up to
+    rounding (half a unit). Signs are ignored: a note may print a deduction as a positive number."""
+    common = [p for p, v in row.values.items() if v is not None]
+    if not common:
+        return False
+    hits = 0
+    for p in common:
+        if b.total is not None and b.total.values.get(p) is not None:
+            amt = b.total.values[p]
+        else:
+            vals = [ln.values.get(p) for ln in b.lines]
+            if any(v is None for v in vals):
+                continue
+            amt = sum(vals)
+        if abs(abs(amt) - abs(row.values[p])) > 0.5:
+            return False
+        hits += 1
+    return hits > 0

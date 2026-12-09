@@ -69,14 +69,42 @@ def test_full_pack_merges_files_and_units(recorded_llm):
     assert set(sup["missing"]) == {"order_book", "headcount"}
 
 
-def test_offline_falls_back_to_questions():
-    """No model reachable: deterministic mapping still works; leftovers become questions."""
+def test_model_failure_stops_and_blocks():
+    """A failed model call (usage limit, auth, network) leaves rows unmapped: Data Entry stops with one
+    blocking question and a note, writes no FSA figures, and no workbook is exported from them."""
+    d = _deal()
+    load_into_deal(d, "acme_minimal")
+    s = runner.run_agent(d, "data_entry")
+    assert s.agents["data_entry"].status == "blocked"
+    q = next(q for q in s.questions if q.id.startswith("data_entry:model_unavailable"))
+    assert q.blocking and "could not be reached" in q.text
+    assert not [q for q in s.questions if q.id.startswith("data_entry:map:")]   # no noise from a half mapping
+    assert s.agents["data_entry"].notes[0].startswith("Stopped:")
+    assert any("Model unavailable" in n for n in s.agents["data_entry"].notes)
+    assert not s.financials.historicals and not s.financials.projections
+    assert not s.output_workbook
+    # deterministic mappings are still recorded for the analyst to see
+    assert any(m.method == "synonym" for m in s.mapping_log)
+
+
+def test_model_failure_question_is_asked_again_on_the_next_failed_run():
+    """Answering 'Re-run now' while the model is still down must not unblock: each run asks afresh."""
+    d = _deal()
+    load_into_deal(d, "acme_minimal")
+    s = runner.run_agent(d, "data_entry")
+    q = next(q for q in s.questions if q.id.startswith("data_entry:model_unavailable"))
+    runner.answer_question(d, q.id, "Re-run now")
+    s = runner.run_agent(d, "data_entry")
+    assert s.agents["data_entry"].status == "blocked"
+
+
+def test_model_recovers_after_failure(recorded_llm):
     d = _deal()
     load_into_deal(d, "acme_minimal")
     s = runner.run_agent(d, "data_entry")
     assert s.agents["data_entry"].status == "done"
-    assert any("Changes in inventories of FG & WIP" in q.text for q in s.questions)
-    assert any("Model unavailable" in n for n in s.agents["data_entry"].notes)
+    assert not [q for q in s.questions if q.id.startswith("data_entry:model_unavailable")]
+    assert s.financials.historicals and s.output_workbook
 
 
 def test_unknown_unit_blocks_then_answer_unblocks(tmp_path):

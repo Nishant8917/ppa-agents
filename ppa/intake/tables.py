@@ -278,7 +278,24 @@ def tables_from_file(path: Path, display_name: str, sheet_overrides: dict[str, s
             tables.append(_classify(t, None))
     elif ext == ".pdf":
         tables.extend(_tables_from_pdf(path, display_name))
+    _unit_from_document(tables)
     return tables, notes
+
+
+_UNIT_CAPTION = re.compile(r"^\s*\(?\s*(?:in|amounts?|all (?:amounts|figures)|figures|rs\.?|inr|₹|usd)\b", re.I)
+
+
+def _unit_from_document(tables: list[SourceTable]) -> None:
+    """A table with no unit of its own (a note page, a sheet without a caption) takes the unit its document
+    states for its statements, when they all state the same one. A table that states a different unit
+    keeps its own; only a table with no unit in a document with none is left for the analyst."""
+    stated = {t.unit for t in tables if t.unit and t.classification in ("pnl", "bs", "cashflow", "projections")}
+    if len(stated) != 1:
+        return
+    unit = stated.pop()
+    for t in tables:
+        if t.unit is None:
+            t.unit, t.unit_evidence = unit, "same unit as the statements in this file"
 
 
 def _default_kind(name: str, override: str | None) -> str:
@@ -389,6 +406,12 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
             default_kind = "A" if is_notes else _default_kind(" ".join(lines[:5]), None)
             labels = [p.label(default_kind) for p in periods]
             unit = detect_unit(lines[:header_idx + 2])
+            unit_line = next((l for l in lines[:header_idx + 2] if detect_unit([l])), None)
+            if unit is None:
+                # a unit caption printed further down the page ("(In Rs. crore)" above a later table)
+                unit_line = next((l for l in lines if len(l) <= 90 and _UNIT_CAPTION.match(l) and detect_unit([l])),
+                                 None)
+                unit = detect_unit([unit_line]) if unit_line else None
             rows, heading, sub = [], "", ""
             seg_at = None                      # index in rows where a segment-wise block starts
             start = 0 if is_notes else header_idx + 1
@@ -458,7 +481,6 @@ def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:
                 title = next((l.strip() for l in lines[:header_idx + 1] if _PDF_STATEMENT.search(l)),
                              lines[0] if lines else "")
                 t = SourceTable(file=display_name, sheet=None, page=pno, orientation="columns", unit=unit,
-                                unit_evidence=next((l for l in lines[:header_idx + 2] if detect_unit([l])), None),
-                                periods=labels, rows=rows, title=title)
+                                unit_evidence=unit_line, periods=labels, rows=rows, title=title)
                 out.append(_classify(t, "notes" if is_notes else _statement_kind(title)))
     return out

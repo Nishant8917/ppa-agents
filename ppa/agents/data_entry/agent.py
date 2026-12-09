@@ -385,9 +385,10 @@ class DataEntryAgent(Agent):
         reported = {(t.classification, p[2:4]) for t in fin_tables
                     if t.classification in ("pnl", "bs") and t.periods and not any(p.endswith("E") for p in t.periods)
                     for p in t.periods}
-        plan_rows = {r.key for t in fin_tables if any(p.endswith("E") for p in t.periods)
-                     and any(p.endswith("A") for p in t.periods) or t.classification == "projections"
-                     for r in t.rows}
+        plan_tables = [t for t in fin_tables if any(p.endswith("E") for p in t.periods)
+                       and any(p.endswith("A") for p in t.periods) or t.classification == "projections"]
+        plan_rows = {r.key for t in plan_tables for r in t.rows}
+        plan_groups = {f"{t.file}|{t.sheet or t.page}" for t in plan_tables}    # a plan line's note breakdown
         if not reported or not plan_rows:
             return
         dropped: dict[str, set[str]] = defaultdict(set)
@@ -397,7 +398,8 @@ class DataEntryAgent(Agent):
             for p in list(per):
                 if (stmt, p[2:4]) not in reported:
                     continue
-                keep = [e for e in per[p] if getattr(e[3], "key", None) not in plan_rows]
+                keep = [e for e in per[p] if getattr(e[3], "key", None) not in plan_rows
+                        and getattr(e[3], "group", None) not in plan_groups]
                 if len(keep) < len(per[p]):
                     dropped[stmt].add(f"FY{p[2:4]}")
                     if keep:

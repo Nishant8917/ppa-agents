@@ -121,3 +121,28 @@ def test_analyst_setting_a_sheet_to_other_wins(tmp_path, mapping_llm):
     s = runner.run_agent("ov", "data_entry")
     assert not any(m.source_label.startswith("Account ") for m in s.mapping_log)
     assert not [k for k in s.financials.historicals if k.startswith("revenue_segment")]
+
+
+def test_a_plan_lines_note_breakdown_is_dropped_with_it(tmp_path, mapping_llm):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Plan P&L"
+    ws.append(["Example Co plan (INR crore)"])
+    ws.append([None, "FY24A", "FY25A", "FY26E"])
+    ws.append(["Revenue from operations", 1000, 1100, 1200])
+    ws.append(["Other expenses (Note 5)", 300, 330, 360])
+    nt = wb.create_sheet("Notes")
+    nt.append(["Notes to accounts (INR crore)"])
+    nt.append([None, "FY24", "FY25"])
+    nt.append(["Note 5 Other expenses"])
+    nt.append(["Rent", 100, 110])
+    nt.append(["Power and fuel", 200, 220])
+    nt.append(["Total", 300, 330])
+    wb.save(tmp_path / "Example_plan.xlsx")
+    store.create_deal(DealMeta(id="pg", name="Example", base_unit="INR_crore"))
+    add_local_file("pg", tmp_path / "Example_plan.xlsx")
+    add_local_file("pg", _reported(tmp_path / "Example_accounts.xlsx"))
+    s = runner.run_agent("pg", "data_entry")
+    h = s.financials.historicals
+    assert h["other_expenses"]["FY25A"].value == 352                   # the accounts only
+    assert not [r for r in s.financials.master_rows if "(Note 5)" in r["label"] and "FY25A" in r["values"]]

@@ -463,9 +463,15 @@ def _statement_kind(title: str) -> str | None:
 
 
 def _page_text(page) -> str:
-    """Page text without phantom spaces: some PDFs (e.g. exchange filings) draw a space glyph on top of a
+    """Page text without phantom spaces (see clean_page). Line i of this text is 'p<n> line <i+1>' in sources."""
+    return clean_page(page).extract_text() or ""
+
+
+def clean_page(page):
+    """The page without phantom spaces: some PDFs (e.g. exchange filings) draw a space glyph on top of a
     digit, so "17,407" extracts as "1 7,407". A space that overlaps a visible character is dropped; real
-    spaces (in the gaps between glyphs) are kept."""
+    spaces (in the gaps between glyphs) are kept. The evidence viewer uses the same page, so its line
+    numbers match the ones recorded in sources."""
     chars = page.chars
     glyphs: dict[int, list[tuple[float, float]]] = {}
     for c in chars:
@@ -481,8 +487,8 @@ def _page_text(page) -> str:
                     return True
         return False
     if not any(phantom(c) for c in chars if c.get("text") == " "):
-        return page.extract_text() or ""
-    return page.filter(lambda o: o.get("object_type") != "char" or not phantom(o)).extract_text() or ""
+        return page
+    return page.filter(lambda o: o.get("object_type") != "char" or not phantom(o))
 
 
 def _tables_from_pdf(path: Path, display_name: str) -> list[SourceTable]:

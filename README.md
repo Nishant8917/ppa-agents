@@ -63,12 +63,21 @@ regenerates it from the code (one sheet per agent, I/O mapping, external inputs)
 5. Check: FSA P&L / FSA BS figures and years, the BS check row ≈ 0, the Master Data tab's sources, projections in
    the projection columns. Report issues by FSA line and year; keep client files under `data/` and out of the repo.
 
+## Checking a figure (evidence)
+
+Every number in the deal's **Financial statements** section is clickable. The evidence panel shows the Master Data
+rows the workbook adds up for that cell (or GT's formula, for a total), the source file with its sheet and cell or
+PDF page and line, how the line was mapped and why, and a preview of the document with the figure highlighted.
+**Documents** (top bar) opens any uploaded Excel or PDF with everything taken from it highlighted, and lists where
+each line went. A figure's panel can be shared with **Copy link**.
+
 ## Where things live
 
 | Path | What |
 |---|---|
 | `templates/` | GT's blank FSA template (committed with GT's approval; cleaned by `ppa.tools.sanitize_template`) |
-| `app/` | FastAPI + Jinja2 + vendored HTMX UI |
+| `app/` | FastAPI + Jinja2 + vendored HTMX UI, in GT's brand palette. The logo is not in the repo: put it at `local/brand/logo.svg` (the header shows a text wordmark without it) |
+| `app/evidence.py` | evidence trail: source locations, spreadsheet and PDF previews with highlights |
 | `ppa/agents/` | eleven agents (`specs.py` = responsibilities/inputs/outputs; `data_entry`, `spa_reader` built) |
 | `ppa/orchestrator/` | dependency graph (from reads/writes) and runner |
 | `ppa/state/` | deal-state models and JSON store under `data/runs/<deal>/` |

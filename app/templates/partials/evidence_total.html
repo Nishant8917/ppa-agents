@@ -1,0 +1,21 @@
+{# expects: te (evidence.total_evidence), deal, file_names. The client's own reported total behind a failed check. #}
+<div class="ev-hd" data-ev-label="{{ te.label }} {{ te.period }}">
+  <div class="ev-where">The client's reported total</div>
+  <h2>{{ te.label }}, {{ te.period }}</h2>
+  <div class="ev-val">{{ te.client | num(2) }} <span>{{ te.unit }}</span></div>
+</div>
+<div class="ev-sec">
+  <table class="tbl math"><tbody>
+    <tr><td>Client's reported total</td><td class="r">{{ te.client | num(2) }}</td></tr>
+    <tr><td>Added up from {{ "its lines in the file" if not te.fid else "the mapped lines" }}</td><td class="r">{{ te.lines | num(2) }}</td></tr>
+    <tr class="flagrow"><td>Gap</td><td class="r bad">{{ te.gap | num(2) }}</td></tr>
+  </tbody></table>
+  <div class="yearchips">{% for p, st in te.years %}<button class="chipbtn" type="button" aria-pressed="{{ 'true' if p == te.period else 'false' }}"
+    hx-get="/deals/{{ deal.id }}/evidence/total?key={{ te.key | q }}&period={{ p | q }}" hx-target="#drawer-body">{{ p }}{% if st == "fail" %} {{ icon("circle-x", "rose") }}{% endif %}</button>{% endfor %}</div>
+  {% if te.fid %}<button class="btn small" type="button" hx-get="/deals/{{ deal.id }}/evidence/cell?fid={{ te.fid }}&period={{ te.period | q }}" hx-target="#drawer-body">See the lines behind our figure</button>{% endif %}
+</div>
+<div class="ev-sec">
+  <h3>Where the client reports it</h3>
+  {% if te.source %}{% with sv = te.source %}{% include "partials/source_card.html" %}{% endwith %}
+  {% else %}<p class="muted">The place was not recorded for this total.</p>{% endif %}
+</div>

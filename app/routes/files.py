@@ -8,6 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
 
 from app.web import templates, workspace_context
+from ppa import config
 from ppa.intake.profiler import kind_of, profile_file
 from ppa.intake.uploads import guess_role as _guess_role, safe_name as _safe_name, unique_dest
 from ppa.state import store
@@ -15,7 +16,11 @@ from ppa.state.models import FileRecord, RunEvent
 
 router = APIRouter()
 
-MAX_BYTES = 200 * 1024 * 1024
+# Upload limits, shown on the upload area. Override with PPA_MAX_FILES / PPA_MAX_FILE_MB in local/.env.
+MAX_FILES = int(config.setting("PPA_MAX_FILES", "20") or 20)
+MAX_FILE_MB = int(config.setting("PPA_MAX_FILE_MB", "50") or 50)
+MAX_BYTES = MAX_FILE_MB * 1024 * 1024
+templates.env.globals.update(MAX_FILES=MAX_FILES, MAX_FILE_MB=MAX_FILE_MB)
 ROLES = {"client_data", "template", "spa", "deal_doc", "market_data", "other"}
 
 
@@ -27,7 +32,11 @@ def _files_panel(request: Request, deal_id: str):
 
 @router.post("/deals/{deal_id}/files", response_class=HTMLResponse)
 async def upload(request: Request, deal_id: str, files: list[UploadFile] = File(...)):
-    store.load(deal_id)  # 404s via exception if the deal is unknown
+    state = store.load(deal_id)  # 404s via exception if the deal is unknown
+    named = [f for f in files if f.filename]
+    if len(state.files) + len(named) > MAX_FILES:
+        raise HTTPException(413, f"A deal holds up to {MAX_FILES} files: it has {len(state.files)}, "
+                                 f"and {len(named)} more were added. Remove some first.")
     dest_dir = store.upload_dir(deal_id)
     dest_dir.mkdir(parents=True, exist_ok=True)
     records = []
@@ -43,7 +52,7 @@ async def upload(request: Request, deal_id: str, files: list[UploadFile] = File(
                 if size > MAX_BYTES:
                     fh.close()
                     dest.unlink(missing_ok=True)
-                    raise HTTPException(413, f"{up.filename} is larger than 200 MB")
+                    raise HTTPException(413, f"{up.filename} is larger than {MAX_FILE_MB} MB")
                 fh.write(chunk)
         kind = kind_of(name)
         rec = FileRecord(name=dest.name, original_name=up.filename, kind=kind, size_bytes=size,

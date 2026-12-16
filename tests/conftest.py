@@ -7,6 +7,7 @@ import pytest
 
 from ppa import config
 from ppa.llm import provider as llm_provider
+from ppa.orchestrator import runner
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "fixtures" / "synthetic"
@@ -21,7 +22,11 @@ def tmp_data_dir(tmp_path, monkeypatch):
     from ppa.excel import writer
     monkeypatch.setattr(writer, "REPO_TEMPLATES", tmp_path / "templates")   # tests opt in explicitly
     monkeypatch.setenv("LLM_PROVIDER", "mock")
-    return tmp_path / "data"
+    yield tmp_path / "data"
+    # a run started from the UI works in the background: let it finish while data/ is still the test's own,
+    # or it would write its last files into the real data folder
+    for t in list(runner._active.values()):
+        t.join(timeout=60)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -111,6 +116,27 @@ def load_into_deal(deal_id: str, folder: str, only: list[str] | None = None):
             add_local_file(deal_id, f)
 
 
+def client_link(wb, v):
+    """A Master Data figure: typed, or a link to client cells (='C1 P&L'!D16*'Client Files'!$G$6-'C2 ...'!B4).
+    Read here with a plain pattern, not with ppa/excel/calc.py, so the two check each other."""
+    if not (isinstance(v, str) and v.startswith("=")):
+        return v
+    term = re.compile(r"([+-]?)'((?:[^']|'')+)'!([A-Z]+\d+)(?:\*'((?:[^']|'')+)'!\$G\$(\d+))?")
+    total, pos = 0.0, 1
+    while pos < len(v):
+        m = term.match(v, pos)
+        assert m, f"not a client link: {v}"
+        x = wb[m.group(2).replace("''", "'")][m.group(3)].value
+        assert isinstance(x, (int, float)), f"{m.group(2)}!{m.group(3)} holds {x!r}"
+        if m.group(4):
+            f = str(wb[m.group(4)][f"G{m.group(5)}"].value)
+            a, b = f.lstrip("=").split("/")
+            x = x * float(a) / float(b)
+        total += -x if m.group(1) == "-" else x
+        pos = m.end()
+    return total
+
+
 def linked_value(wb, sheet: str, coord: str):
     """Evaluate an FSA input cell: a number, or a SUMIFS link into the Master Data sheet."""
     import re
@@ -120,5 +146,5 @@ def linked_value(wb, sheet: str, coord: str):
     if not m:
         return v
     md, col, r0, r1, key = wb[m.group(1)], ci(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5).lower()
-    return round(sum(md.cell(r, col).value or 0 for r in range(r0, min(r1, md.max_row) + 1)
+    return round(sum(client_link(wb, md.cell(r, col).value) or 0 for r in range(r0, min(r1, md.max_row) + 1)
                      if str(md.cell(r, 5).value or "").lower() == key), 6)

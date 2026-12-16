@@ -10,7 +10,7 @@ Rules: GT's template is the authority. Only input cells are written: rows are fo
 (template_map `row_labels` override > catalog label > synonyms), columns by period header. A
 target cell holding a formula is never overwritten (recorded as skipped instead). Every written
 cell gets a comment naming its source; a gap inside a line's history gets the placeholder style.
-Extra sheets (Checks, Mapping, Questions, Consideration) are appended; nothing in the template is
+Extra sheets (Master Data, Link Check, Client Files and the client's own files) are appended; nothing in the template is
 renamed, moved or deleted.
 """
 from __future__ import annotations
@@ -28,6 +28,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from ppa import config
+from ppa.excel import client_sheets
 from ppa.intake import fsa, mapper, units
 from ppa.intake.periods import parse_period
 from ppa.state.models import DealState
@@ -36,6 +37,7 @@ NUM_FMT = '#,##0.0;(#,##0.0);"-"'
 HEAD_FILL = PatternFill("solid", fgColor="4F2D7F")
 HEAD_FONT = Font(bold=True, color="FFFFFF")
 SHEET_NAMES = {"pnl": "FSA-PL", "bs": "FSA -BS"}     # GT's sheet names
+EDIT_FILL = PatternFill("solid", fgColor="E4DAF2")     # figures the analyst changed
 BAND_FILL = PatternFill("solid", fgColor="000000")      # GT's black header band
 
 
@@ -50,9 +52,19 @@ class WriteReport:
     year_cell: str | None = None                            # the typed first-year cell that was set
     completed: list[str] = field(default_factory=list)     # blank subtotal cells given the row's own formula
     notes: list[str] = field(default_factory=list)
+    links: dict = field(default_factory=dict)               # client tab -> Master Data links: counts, figures not linked
+    # what each cell holds, for the workbook preview: sheet -> {"header": row, "label_col": column,
+    # "cells": {"D12": [fsa id, period, "input" | "total" | "line", client line]}}
+    index: dict = field(default_factory=dict)
 
     def summary(self) -> str:
         s = f"Linked {self.written} input cells to Master Data in {self.template}"
+        if self.links.get("linked"):
+            s += f"; linked {self.links['linked']} Master Data figures to {self.links['tabs']} client tab(s)"
+        if self.links.get("typed"):
+            s += f"; {len(self.links['typed'])} figure(s) not linked"
+        if self.links.get("wrong"):
+            s += f"; {len(self.links['wrong'])} link(s) FAILED the check"
         if self.placeholders:
             s += f"; {len(self.placeholders)} placeholder(s)"
         if self.skipped_formula:
@@ -433,10 +445,18 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
     tmap = template_map()
     keys = fsa_keys()
     masters = fin.master_rows or []
+    # GT's sheets are found before any client tab exists: a client's own "Balance Sheet" is never taken for GT's
+    fsa_ws = {stmt: _find_sheet(wb, stmt, (tmap.get("fsa") or {}).get(stmt) or {}) for stmt in ("pnl", "bs")}
+    gt_sheets = len(wb.sheetnames)
 
-    # Master Data: one column per period, in GT's order (actuals, then projections)
-    md = _master_sheet(wb, state, masters, periods, keys)
+    # the client's files as tabs, then Master Data linked to them: one column per period, in GT's order
+    clients = client_sheets.ClientBook(wb, state, upload_dir).build()
+    trace: list[dict] = []
+    md = _master_sheet(wb, state, masters, periods, keys, clients, trace)
     col_of_period = {p: 6 + i for i, p in enumerate(periods)}
+    report.index[md.title] = {"header": MASTER_FIRST_ROW - 1, "label_col": 3, "cells": {
+        f"{get_column_letter(col_of_period[p])}{MASTER_FIRST_ROW + n}": [r["fsa_id"], p, "line", r["label"]]
+        for n, r in enumerate(masters) if r.get("fsa_id") and r.get("role") == "input" for p in periods}}
     have = defaultdict(set)              # fsa id -> periods with a figure in Master Data
     for r in masters:
         if r.get("fsa_id"):
@@ -444,7 +464,7 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
 
     for stmt in ("pnl", "bs"):
         spec = (tmap.get("fsa") or {}).get(stmt) or {}
-        ws = _find_sheet(wb, stmt, spec)
+        ws = fsa_ws[stmt]
         if ws is None:
             continue
         hrow, _ = _header_row(ws, spec)
@@ -459,6 +479,10 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
         if tpl is not None and spec.get("build_missing_totals", True):
             _build_missing_totals(ws, stmt, rows, (blocks.get("actual") or []) + (blocks.get("projected") or []),
                                   report)
+        report.index[ws.title] = {"header": hrow, "label_col": 2, "cells": {
+            f"{get_column_letter(c)}{rows[li.id]}": [
+                li.id, p, "total" if li.is_subtotal or is_formula(ws.cell(row=rows[li.id], column=c)) else "input"]
+            for li in fsa.items(stmt) if li.id in rows and not li.writes_to for p, c in pcol.items()}}
         for li in fsa.items(stmt, inputs_only=True):
             if li.writes_to:
                 continue
@@ -490,6 +514,7 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
                     continue
                 cell.value = name
                 report.renamed.append(f"{ws.title}!{cell.coordinate}")
+    _finish_links(wb, state, md, periods, clients, trace, report, gt_sheets)
     wb.save(out_path)
     # store each formula's result too, so previews and Protected View show figures instead of 0
     from ppa.excel import calc
@@ -499,10 +524,99 @@ def export(state: DealState, upload_dir: Path, out_path: Path) -> WriteReport:
                             + (f"; {st['skipped']} left for Excel to compute" if st["skipped"] else "") + ".")
     except Exception as exc:                       # the formulas are intact either way; Excel recalculates on open
         report.notes.append(f"Could not store formula results ({type(exc).__name__}); open in desktop Excel.")
+    if clients.tabs:
+        _prove_links(wb, state, md, trace, report)
     return report
 
 
-def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str], keys: dict[str, str]):
+def _finish_links(wb, state, md, periods, clients, trace, report, gt_sheets: int) -> None:
+    """Link Check and Client Files, the tab order (GT's sheets, Master Data, checks, client tabs) and the cell
+    index that makes client cells clickable in the preview."""
+    typed = [t for t in trace if t["status"] == "typed"]
+    report.links = {"linked": sum(1 for t in trace if t["status"] == "linked"), "tabs": len(clients.tabs),
+                    "changed": sum(1 for t in trace if t["status"] == "changed"),
+                    "typed": [f"{t['label']} {t['period']}: {t['why']}" for t in typed], "wrong": []}
+    if not clients.tabs:
+        return
+    cells = {(w[0], w[1]): f"{sheet}!{ref}" for sheet, spec in report.index.items() for ref, w in spec["cells"].items()
+             if w[2] != "line"}
+    by_id = fsa.by_id()
+    clients.write_check(md.title, periods, trace, cells, {k: v.label for k, v in by_id.items()},
+                        {k: v.template_sign for k, v in by_id.items()})
+    clients.write_index()
+    front = [md, wb[clients.check_title], wb[clients.index_title]]
+    ours = wb._sheets[gt_sheets:]
+    wb._sheets[gt_sheets:] = front + [ws for ws in ours if ws not in front]
+    at = {t["ref"]: t for t in trace}
+    report.index[md.title]["links"] = {t["ref"]: t["client"] for t in trace if t["client"]}
+    for t in clients.tabs:
+        report.index[t.title] = {"header": 0, "label_col": 0 if t.sheet is not None else 3, "client": {"file": t.file, "places": t.places, "how": t.how}, "cells": {
+            ref: [at[to[0]]["fid"], at[to[0]]["period"], "client", at[to[0]]["label"], [f"{md.title}!{x}" for x in to]]
+            for (tab, ref), to in clients.feeds.items() if tab == t.title}}
+
+
+def _prove_links(wb, state, md, trace, report) -> None:
+    """Work the finished workbook out from the client tabs up (ppa/excel/calc.py) and compare with the figures
+    the agent read: every linked Master Data cell, and every FSA input cell. Any difference is reported."""
+    from ppa.excel import calc
+    sums, fin = calc.Calc(wb), state.financials
+    wrong = report.links["wrong"]
+
+    def check(sheet: str, ref: str, want: float, what: str) -> None:
+        col, row = re.match(r"([A-Z]+)(\d+)$", ref).groups()
+        try:
+            got = sums.value(sheet, int(row), column_index_from_string(col))
+        except (calc.XlError, calc.Unsupported) as exc:
+            got = str(exc)
+        if not isinstance(got, (int, float)) or abs(got - want) > 0.001 + 1e-9 * abs(want):
+            wrong.append(f"{sheet}!{ref} {what}: shows {got}, expected {want:,.4f}")
+
+    for t in trace:
+        if t["read"] is not None and t["status"] == "linked":
+            check(md.title, t["ref"], t["read"], t["label"])
+    n = 0
+    skipped = set(report.skipped_formula)
+    for sheet, spec in report.index.items():
+        for ref, w in spec["cells"].items():
+            if w[2] != "input" or f"{sheet}!{ref}" in skipped:
+                continue
+            vals = [r["values"][w[1]] for r in fin.master_rows
+                    if r.get("fsa_id") == w[0] and (r.get("values") or {}).get(w[1]) is not None]
+            if vals:
+                n += 1
+                check(sheet, ref, sum(vals), f"{w[0]} {w[1]}")
+    report.links["fsa_cells"] = n
+    report.notes.append(f"Link check: {report.links['linked']} client figures and {n} FSA cells worked out from the client tabs; "
+                        + (f"{len(wrong)} do not match: " + "; ".join(wrong[:5]) if wrong else "all match the figures read") + ".")
+
+
+def _gap_formula(m: dict, p: str, masters: list[dict], col: str, clients) -> tuple[str | None, str]:
+    """'Client's figure less its lines' = the client's total cell minus the Master Data rows under that total."""
+    by_id = fsa.by_id()
+    leaf: dict[str, int] = {}
+
+    def walk(sid: str, sign: int) -> None:
+        for s, rid in by_id[sid].formula:
+            if by_id[rid].is_subtotal:
+                walk(rid, sign * s)
+            elif not by_id[rid].writes_to:          # its figures already sit on the row it is shown on
+                leaf[rid] = leaf.get(rid, 0) + sign * s
+    walk(m["gap_of"], 1)
+    parts = (m.get("parts") or {}).get(p) or []
+    text, why = clients.link(parts, None)
+    if text is None:
+        return None, why
+    total = sum(x["sign"] * x["value"] * clients.factor(x, False) for x in parts)
+    rows = [(leaf[r["fsa_id"]], MASTER_FIRST_ROW + n, r["values"][p]) for n, r in enumerate(masters)
+            if r.get("role") == "input" and leaf.get(r.get("fsa_id")) and r["values"].get(p) is not None]
+    edited = any(p in (r.get("original") or {}) or r.get("adjustment") for r in masters)
+    if not edited and abs(total - sum(s * v for s, _, v in rows) - m["values"][p]) > 0.011:
+        return None, "worked out by the agent from several lines"
+    return text + "-(" + "".join(("-" if s < 0 else "+") + f"{col}{r}" for s, r, _ in rows).lstrip("+") + ")", ""
+
+
+def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str], keys: dict[str, str],
+                  clients: "client_sheets.ClientBook", trace: list[dict]):
     """Every client line item: statement, label, heading, FSA line (dropdown), figures per period, source,
     review note. Column E drives the FSA sheets; change it to move a line to another FSA row."""
     from openpyxl.worksheet.datavalidation import DataValidation
@@ -517,9 +631,11 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
     ws["A2"] = f"{state.deal.target or state.deal.name} · figures in {unit} · expenses shown as positive numbers"
     ws["A3"] = ("The FSA input cells add up this sheet by the 'FSA line' column (SUMIFS). To move a line to another "
                 "FSA row, change its FSA line; leave it blank to exclude it. Grey rows are client totals and "
-                "lines not used (shown for completeness).")
+                "lines not used (shown for completeness)."
+                + (" Green figures are links to the client tabs (C1, C2, ...); blue figures are typed." if clients.tabs else ""))
     ws["A3"].alignment = Alignment(wrap_text=True, vertical="top")
     ws.merge_cells(start_row=3, start_column=1, end_row=4, end_column=10)
+    _issue_notes(ws, state)
     head = ["#", "Statement", "Client line item", "Heading in client file", "FSA line"] + \
            [_fy_head(p) for p in periods] + ["Source", "Review"]
     hr = MASTER_FIRST_ROW - 1
@@ -540,14 +656,43 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
         ws.cell(row=r, column=5, value=keys.get(m.get("fsa_id") or "", None))
         for i, p in enumerate(periods):
             v = m["values"].get(p)
-            if v is not None:
-                c = ws.cell(row=r, column=6 + i, value=round(v, 6))
-                c.number_format = NUM_FMT
+            if v is None:
+                continue
+            c = ws.cell(row=r, column=6 + i, value=round(v, 6))
+            c.number_format = NUM_FMT
+            parts = (m.get("parts") or {}).get(p) or []
+            own_unit = m.get("role") == "reference" and not m.get("gap_of")
+            t = {"ref": c.coordinate, "label": m["label"], "period": p, "fid": m.get("fsa_id"),
+                 "fsa": ws.cell(row=r, column=5).value or {"total": "(client total, check only)", "split": "(split into its note)",
+                                                           "reference": "(reference)"}.get(m.get("role"), "(not used)"),
+                 "client": [], "read": round(v, 6), "status": "linked", "why": ""}
+            trace.append(t)
+            if m.get("adjustment") or p in (m.get("original") or {}):     # typed over by the analyst
+                c.fill = EDIT_FILL
+                t.update(status="changed", why="Typed by the analyst; the reason is in Master Data",
+                         read=None if m.get("adjustment") else m["original"][p])
+                if parts and clients.link(parts, t["read"], own_unit)[0]:
+                    t["client"] = [f"{tab.title}!{ref}" for tab, ref in map(clients.cell_of, parts)]
+                continue
+            text, why = (_gap_formula(m, p, masters, get_column_letter(6 + i), clients) if m.get("gap_of")
+                         else clients.link(parts, v, own_unit))
+            if text is None:
+                t.update(status="typed", why=f"Typed, not linked: {why}")
+                continue
+            c.value = "=" + text
+            t["client"] = clients.used(parts, c.coordinate, m.get("role") == "input")
+            if m.get("gap_of"):
+                t["read"] = None if state.figure_edits else t["read"]
         ws.cell(row=r, column=src_col, value=m.get("sources") or None)
         ws.cell(row=r, column=rev_col, value=m.get("review") or None)
+        for i in range(len(periods) if clients.tabs else 0):
+            c = ws.cell(row=r, column=6 + i)
+            if c.value is not None:
+                c.font = Font(color=client_sheets.LINK_FONT if is_formula(c) else client_sheets.TYPED_FONT)
         if m.get("role") != "input":
             for c in range(1, rev_col + 1):
-                ws.cell(row=r, column=c).font = grey
+                if not 6 <= c < 6 + len(periods) or not clients.tabs:
+                    ws.cell(row=r, column=c).font = grey
         elif m.get("review"):
             ws.cell(row=r, column=rev_col).fill = flag
     # dropdown of FSA lines (list kept in a hidden column of this sheet)
@@ -566,6 +711,23 @@ def _master_sheet(wb, state: DealState, masters: list[dict], periods: list[str],
     ws.freeze_panes = ws.cell(row=MASTER_FIRST_ROW, column=6)
     ws.auto_filter.ref = f"A{hr}:{get_column_letter(rev_col)}{hr + max(len(masters), 1)}"
     return ws
+
+
+def _issue_notes(ws, state: DealState) -> None:
+    """Row 5: a balance sheet that does not balance, and every gap the analyst accepted, with the reason."""
+    from ppa.state import issues
+    found = issues.build(state)
+    bal = issues.balance_note(state, found)
+    lines = [bal[0]] if bal else []
+    lines += [f"{i.title} ({', '.join(f'{g.period} {g.diff:,.2f}' for g in i.gaps if g.diff)}). Accepted by the analyst: "
+              f"{i.accepted.reason}".replace(" ()", "") for i in found if i.accepted and i.kind != issues.BALANCE]
+    if not lines:
+        return
+    ws["A5"] = "\n".join(lines)
+    ws["A5"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws["A5"].font = Font(bold=True, color="C00000" if bal and not bal[1] else "7F6000")
+    ws.merge_cells(start_row=5, start_column=1, end_row=5, end_column=10)
+    ws.row_dimensions[5].height = 16 * sum(1 + len(x) // 150 for x in lines)
 
 
 def _fy_head(p: str) -> str:

@@ -1,30 +1,46 @@
+{# The Data Entry run as a chain of steps (after AI Elements' Chain of Thought). #}
 <section class="panel" id="agents-panel"
   hx-get="/deals/{{ deal.id }}/panel/agents{% if running %}?polling=1{% endif %}"
   hx-trigger="{% if running %}every 1500ms, {% endif %}agents-changed from:body"
-  hx-swap="outerHTML">
+  hx-swap="outerHTML" hx-disinherit="*">
   {% for a in board %}
-  <article class="agent">
-    <div>
-      <h3>{{ a.title }} <span class="pill {{ a.status }}"><span class="dot {{ a.status }}"></span>{{ STATUS_LABEL[a.status] }}{% if a.status == "running" %} <span class="spin on"></span>{% endif %}</span></h3>
-      <p class="what">{{ a.plain }}</p>
-      {% if a.reads_plain %}<p class="muted small" style="margin:4px 0 0">Reads: {{ a.reads_plain }}</p>{% endif %}
-      {% if a.error %}<div class="callout bad" style="margin-top:10px">{{ a.error }}</div>{% endif %}
-      {% if a.notes %}
-      <ul>{% for n in a.notes[:6] %}<li>{{ n }}</li>{% endfor %}</ul>
-      {% if a.notes | length > 6 %}<details><summary class="muted small">{{ a.notes | length - 6 }} more notes</summary>
-        <ul>{% for n in a.notes[6:] %}<li>{{ n }}</li>{% endfor %}</ul></details>{% endif %}
-      {% endif %}
-    </div>
-    <div class="side">
-      {% if a.built %}
-      <form hx-post="/deals/{{ deal.id }}/run" hx-target="#agents-panel" hx-swap="outerHTML">
-        <input type="hidden" name="agent" value="{{ a.name }}">
-        <button class="btn small" type="submit" {% if running %}disabled{% endif %}>{{ "Run again" if a.last_run else "Run" }}</button>
-      </form>
-      {% endif %}
-      {% if a.open_questions %}<a class="pill low" href="#questions">{{ a.open_questions }} question{{ 's' if a.open_questions != 1 }}</a>{% endif %}
-      {% if a.last_run %}<span class="muted small">Last run {{ a.last_run[:10] }} {{ a.last_run[11:16] }} UTC</span>{% endif %}
-    </div>
-  </article>
+  {% set st = "running" if running else a.status %}
+  <div class="panel-hd">
+    <div class="agent-title"><h3>{{ a.title }}</h3>
+      {% if st != "not_run" %}<span class="badge dot {{ STATUS_TONE.get(st, 'neutral') }}">{{ STATUS_LABEL.get(st, st) }}</span>{% endif %}</div>
+    <span class="muted">{% if a.last_run %}Last run {{ a.last_run[:10] }} {{ a.last_run[11:16] }} UTC{% else %}Not run yet{% endif %}</span>
+  </div>
+  <div class="panel-bd">
+    <ol class="cot">
+    {% for s in run_steps %}
+      {% set mark = {"complete": "circle-check", "active": "loader-circle", "pending": "circle", "warn": "triangle-alert", "error": "circle-x"}[s.status] %}
+      <li class="cot-step {{ s.status }}">
+        <span class="cot-mark">{{ icon(mark) }}</span>
+        <div class="cot-body">
+          <div class="cot-label">{{ icon(s.icon) }}{{ s.label }}</div>
+          <div class="cot-desc">{{ s.desc }}</div>
+          {% if s.chips %}<div class="cot-chips">{% for c in s.chips %}{% if c.href %}<a class="chip link" href="/deals/{{ deal.id }}{{ c.href }}">{{ c.text }}</a>{% else %}<span class="chip">{{ c.text }}</span>{% endif %}{% endfor %}</div>{% endif %}
+        </div>
+      </li>
+    {% endfor %}
+    </ol>
+    {% if running %}
+      <div class="callout brand">{{ icon("loader-circle", "spin") }}<div class="callout-body"><strong>Running</strong>
+        This page updates by itself when the run finishes, usually within a minute or two.</div></div>
+    {% elif a.error %}
+      <div class="callout rose">{{ icon("circle-x") }}<div class="callout-body"><strong>The run failed</strong>{{ a.error }}</div></div>
+    {% elif not a.last_run %}
+      <div class="callout neutral">{{ icon("info") }}<div class="callout-body"><strong>Not run yet</strong>
+        {% if state.files %}Run Data Entry from the top of the page when the files are in.{% else %}Upload the client's files first, then run Data Entry.{% endif %}</div></div>
+    {% elif not qs.open and state.output_workbook %}
+      <div class="callout emerald">{{ icon("circle-check") }}<div class="callout-body"><strong>Run complete</strong>
+        The workbook is ready. Check the statements, then download it.</div>
+        <a class="btn small" href="/deals/{{ deal.id }}?step=workspace">See the statements</a></div>
+    {% endif %}
+    {% if a.notes %}
+    <details class="notes"><summary>{{ icon("chevron-down") }}Agent's notes ({{ a.notes | length }})</summary>
+      <ul>{% for n in a.notes %}<li>{{ n }}</li>{% endfor %}</ul></details>
+    {% endif %}
+  </div>
   {% endfor %}
 </section>

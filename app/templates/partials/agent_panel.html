@@ -1,0 +1,97 @@
+{# Left side of the workspace: run status, then everything that waits on the analyst as cards that can be
+   folded or set aside. ui.js remembers which cards are folded or set aside (per deal, in this browser). #}
+{% macro later() %}<button class="btn small quiet" type="button" data-later><span>Later</span></button>{% endmacro %}
+<section class="agentp" id="agent-panel" data-deal="{{ deal.id }}"
+  hx-get="/deals/{{ deal.id }}/panel/agent_panel" hx-trigger="{% if running %}every 1500ms, {% endif %}agents-done from:body, agents-changed from:body, workbook-changed from:body"
+  hx-swap="outerHTML" hx-disinherit="*">
+  {% for a in board %}
+  {% set st = "running" if running else a.status %}
+  <header class="ap-hd"><div><h3>{{ a.title }} agent</h3>
+      <p>{% if running %}Reading and mapping the files{% elif a.last_run %}Last run {{ a.last_run[:10] }} {{ a.last_run[11:16] }} UTC{% else %}Not run yet{% endif %}</p></div>
+    {% if st != "not_run" %}<span class="badge dot {{ STATUS_TONE.get(st, 'neutral') }}">{{ STATUS_LABEL.get(st, st) }}</span>{% endif %}
+    <button class="iconbtn" type="button" data-fold-panel aria-label="Hide the agent panel" title="Hide the agent panel">{{ icon("arrow-left") }}</button></header>
+  {% if a.error %}<div class="callout rose">{{ icon("circle-x") }}<div class="callout-body"><strong>The run failed</strong>{{ a.error }}</div></div>{% endif %}
+
+  {% if not running %}
+  {% set n = open_questions | length + issues_open | length + review.review | length + moved_edits | length %}
+  {% if a.last_run and not a.error %}
+  <div class="ap-sec" data-open-cards>
+    <h4>Waiting on you<span class="n" data-count>{{ n }}</span></h4>
+    {% for i in issues_open if i.blocking %}{% include "partials/issue_card.html" %}{% endfor %}
+    {% for q in open_questions %}
+    <details class="acard {{ 'bad' if q.blocking }}" data-card="q:{{ q.id }}" {% if loop.first and not not_final %}open{% endif %}>
+      <summary>{{ icon("chevron-right", "chev") }}<span>{{ q.title or (q.text | truncate(90, True, "…")) }}</span>{% if q.blocking %}<span class="badge rose">Blocking</span>{% endif %}</summary>
+      <div class="acard-bd">
+        <div class="md">{{ q.text | md }}</div>
+        <form class="q-form" hx-post="/deals/{{ deal.id }}/questions/{{ q.id | q }}/answer" hx-target="#agent-panel" hx-swap="outerHTML">
+          <fieldset><legend>Your answer</legend>
+            {% for o in (q.options or []) %}<label class="opt"><input type="radio" name="answer" value="{{ o }}" {% if loop.first %}checked{% endif %}><span>{{ o | opt_label }}</span></label>{% endfor %}
+            <label class="opt other"><input type="radio" name="answer" value="__other" {% if not q.options %}checked{% endif %}><span>{{ "Something else" if q.options else "Your answer" }}</span></label>
+            <textarea class="other-text" name="other" rows="2" placeholder="Saved as a note for the reviewer"></textarea>
+          </fieldset>
+          <div class="q-actions"><button class="btn small primary" type="submit">Save and re-run</button>{{ later() }}</div>
+        </form>
+      </div>
+    </details>
+    {% endfor %}
+    {% for e in moved_edits %}
+    {% set name = e.line_label or fsa_labels.get(e.fsa_id, e.fsa_id) %}
+    <details class="acard" data-card="e:{{ e.id }}" open>
+      <summary>{{ icon("chevron-right", "chev") }}<span>Check your change to {{ name }}, {{ e.period }}</span></summary>
+      <div class="acard-bd">
+        {% if e.applied %}<p>You typed <strong>{{ e.value | num(2) }}</strong> over {{ e.typed_over | num(2) if e.typed_over is not none else "a blank cell" }}. The client figure under it is now <strong>{{ e.original | num(2) if e.original is not none else "blank" }}</strong>, because a line feeding it changed.</p>
+        {% else %}<p>You typed <strong>{{ e.value | num(2) }}</strong>, but this line now feeds another FSA line, so the change is not applied.</p>{% endif %}
+        <div class="q-actions">{% if e.applied %}<button class="btn small primary" type="button" hx-post="/deals/{{ deal.id }}/figures/{{ e.id }}/keep" hx-swap="none">Keep {{ e.value | num(2) }}</button>{% endif %}
+          <button class="btn small" type="button" hx-post="/deals/{{ deal.id }}/figures/{{ e.id }}/undo" hx-swap="none">{{ icon("undo-2") }}Undo my change</button>{{ later() }}</div>
+      </div>
+    </details>
+    {% endfor %}
+    {% for r in review.review %}
+    <details class="acard" data-card="m:{{ r.m.id }}">
+      <summary>{{ icon("chevron-right", "chev") }}<span>Confirm the FSA line for “{{ r.m.source_label }}”</span></summary>
+      <div class="acard-bd">
+        <p>{% if r.value is not none %}<strong>{{ r.value | num(2) }}</strong> {{ review.unit }}, {{ r.period }}. {% endif %}{{ (r.m.reasoning or "") | fsa_words }}</p>
+        {% with m = r.m %}{% include "partials/line_form.html" %}{% endwith %}
+        <div class="q-actions">{% set ref = cell_refs.get((r.m.fsa_id, r.period)) %}{% if ref %}<button class="btn small" type="button" data-goto="{{ ref }}">Show in the sheet</button>{% endif %}{{ later() }}</div>
+      </div>
+    </details>
+    {% endfor %}
+    {% for i in issues_open if not i.blocking %}{% include "partials/issue_card.html" %}{% endfor %}
+    <div class="callout emerald" data-all-clear {% if n %}hidden{% endif %}>{{ icon("circle-check") }}<div class="callout-body"><strong>Nothing is waiting on you</strong>{% if state.output_workbook %}The workbook is ready to check and download.{% endif %}</div></div>
+  </div>
+  <details class="ap-fold" data-later-box hidden><summary>{{ icon("chevron-right", "chev") }}Set aside<span class="n" data-count>0</span></summary><div></div></details>
+  {% endif %}
+  {% endif %}
+
+  {% if state.figure_edits %}
+  <details class="ap-fold" data-fold="edits" open><summary>{{ icon("chevron-right", "chev") }}Your changes<span class="n">{{ state.figure_edits | length }}</span></summary>
+    <ul class="ap-edits">{% for e in state.figure_edits | reverse %}{% set ref = cell_refs.get((e.fsa_id, e.period)) %}
+      <li><div>{% if ref %}<button class="linkish" type="button" data-goto="{{ ref }}">{{ e.line_label or fsa_labels.get(e.fsa_id, e.fsa_id) }}, {{ e.period }}</button>{% else %}{{ e.line_label or fsa_labels.get(e.fsa_id, e.fsa_id) }}, {{ e.period }}{% endif %}
+        <p>{% if e.applied %}{{ e.original | num(2) if e.original is not none else "blank" }} → <strong>{{ e.value | num(2) }}</strong>. {{ e.reason }}{% else %}Not applied: this line now feeds another FSA line.{% endif %}</p></div>
+        <button class="iconbtn" type="button" title="Undo" aria-label="Undo this change" hx-post="/deals/{{ deal.id }}/figures/{{ e.id }}/undo" hx-swap="none" {% if running %}disabled{% endif %}>{{ icon("undo-2") }}</button></li>{% endfor %}</ul></details>
+  {% endif %}
+  {% if issues_accepted and not running %}
+  <details class="ap-fold" data-fold="accepted" open><summary>{{ icon("chevron-right", "chev") }}Accepted gaps<span class="n">{{ issues_accepted | length }}</span></summary>
+    <ul class="ap-edits">{% for i in issues_accepted %}<li><div>{{ i.title }}<p>{% for g in i.gaps if g.diff %}{{ g.period }} {{ g.diff | num(1) }}{{ ", " if not loop.last }}{% endfor %}{{ ". " if i.kind != "years" }}{{ i.accepted.reason }}</p></div>
+      <button class="iconbtn" type="button" title="Take the acceptance back" aria-label="Take the acceptance back" hx-post="/deals/{{ deal.id }}/issues/reopen" hx-vals="{{ {'key': i.key} | tojson | forceescape }}" hx-swap="none">{{ icon("undo-2") }}</button></li>{% endfor %}</ul></details>
+  {% endif %}
+  {% if checks.passed and not running %}
+  <details class="ap-fold" data-fold="passed"><summary>{{ icon("chevron-right", "chev") }}Checks passed<span class="n">{{ checks.passed | length }}</span></summary>
+    <ul class="ap-list">{% for g in checks.passed %}<li>{{ icon("circle-check", "emerald") }}<span>{{ g.title }}{% if g.where %}<small>{{ g.where }}</small>{% endif %}</span></li>{% endfor %}</ul></details>
+  {% endif %}
+  {% if answered_questions and not running %}
+  <details class="ap-fold" data-fold="answered"><summary>{{ icon("chevron-right", "chev") }}Answered<span class="n">{{ answered_questions | length }}</span></summary>
+    <ul class="ap-list">{% for q in answered_questions %}<li>{{ icon("check") }}<span>{{ q.title or (q.text | truncate(110, True, "…")) }}<small>{{ q.answer | opt_label }}</small></span></li>{% endfor %}</ul></details>
+  {% endif %}
+  <details class="ap-fold" data-fold="run" {% if running or not a.last_run %}open{% endif %}><summary>{{ icon("chevron-right", "chev") }}{{ "What the agent is doing" if running else "What the agent did" }}</summary>
+    <ol class="cot">
+    {% for s in run_steps %}
+      {% set mark = {"complete": "circle-check", "active": "loader-circle", "pending": "circle", "warn": "triangle-alert", "error": "circle-x"}[s.status] %}
+      <li class="cot-step {{ s.status }}"><span class="cot-mark">{{ icon(mark) }}</span>
+        <div class="cot-body"><div class="cot-label">{{ s.label }}</div><div class="cot-desc">{{ s.desc }}</div></div></li>
+    {% endfor %}
+    </ol>
+    {% if a.notes %}<ul class="ap-notes">{% for n in a.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  </details>
+  {% endfor %}
+</section>

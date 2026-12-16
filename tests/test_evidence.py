@@ -95,7 +95,7 @@ def test_a_pdf_figure_is_boxed_on_its_line(tmp_path, quiet_llm):
     r = client.get(f"/deals/evp/docs/{quote(rec.name)}/page/1.png")
     assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
     r = client.get("/deals/evp/evidence/cell?fid=trade_receivables&period=FY26A")
-    assert r.status_code == 200 and "page 1, line" in r.text and "matches" in r.text
+    assert r.status_code == 200 and "page 1, line" in r.text and "Matches" in r.text
     r = client.get(f"/deals/evp/docs/{quote(rec.name)}?page=1&line={src.loc.line}")
     assert r.status_code == 200 and 'class="hl value used focus"' in r.text
 
@@ -126,9 +126,8 @@ def test_a_total_shows_gts_formula_and_its_parts(tmp_path, quiet_llm):
 def test_the_workspace_and_viewer_render_and_files_stay_inside_the_deal(tmp_path, quiet_llm):
     s = _xlsx_deal(tmp_path)
     page = client.get("/deals/evx?fid=employee_costs&period=FY24A")
-    assert page.status_code == 200 and 'class="logo"' in page.text and 'hx-trigger="load"' in page.text
-    assert "/evidence/cell?fid=employee_costs" in client.get("/deals/evx/panel/fsa").text
-    assert client.get("/deals/evx/panel/checks").status_code == 200
+    assert page.status_code == 200 and 'class="brand"' in page.text   # the logo file itself is not in the repo
+    assert 'data-goto-first="FSA-PL!' in page.text           # the workspace opens on that figure's cell
     rec = s.files[0]
     assert client.get(f"/deals/evx/docs/{quote(rec.name)}").status_code == 200
     assert client.get(f"/deals/evx/docs/{quote(rec.name)}/raw").status_code == 200

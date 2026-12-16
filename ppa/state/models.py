@@ -6,6 +6,7 @@ can be added without migrating saved state.
 """
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Generic, Literal, TypeVar
 
@@ -47,7 +48,8 @@ class Question(BaseModel):
     id: str
     agent: str
     field_path: str
-    text: str
+    text: str                                    # may use simple Markdown (bold, lists, pipe tables)
+    title: str | None = None                     # one-line summary shown above the text
     blocking: bool = False
     options: list[str] | None = None
     answer: str | None = None
@@ -119,6 +121,7 @@ class CheckResult(BaseModel):
     actual: float | None = None
     diff: float | None = None
     message: str = ""
+    source: SourceRef | None = None             # the client's printed total, where the check is about one
 
 
 class Financials(BaseModel):
@@ -133,6 +136,37 @@ class Financials(BaseModel):
     note_splits: list[dict[str, Any]] = []      # face lines broken down from the notes to accounts
     segment_labels: dict[str, str] = {}         # revenue segment id -> the client's revenue stream name
     master_rows: list[dict[str, Any]] = []      # Master Data sheet: every client line, its FSA line, figures
+    # what the workbook needs to link back to the client's files (ppa/excel/client_sheets.py)
+    client_totals: dict[str, dict[str, Any]] = {}       # subtotal id -> period -> the client's own total's cell
+    source_tables: list[dict[str, Any]] = []    # every table read: file, sheet or page, unit, years
+    source_files: list[str] = []                # stored names of the client files the last run read
+    before_edits: dict[str, Any] = {}           # "fsa id|period" -> the agent's figure under an analyst edit
+
+
+class FigureEdit(BaseModel):
+    """A figure the analyst typed over in the workbook preview (see ppa/state/edits.py)."""
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:10])
+    fsa_id: str
+    period: str
+    line: str | None = None                     # normalised client line; None = the FSA cell as a whole
+    line_label: str | None = None
+    value: float
+    original: float | None = None               # what the workbook showed before
+    typed_over: float | None = None             # what it showed when the analyst typed (or last confirmed) it
+    reason: str
+    by: str = "user:analyst"
+    at: str = Field(default_factory=now_iso)
+    applied: bool = True                        # False: the client line no longer feeds this FSA line
+
+
+class CheckAcceptance(BaseModel):
+    """A failed check the analyst accepted with a reason (see ppa/state/issues.py)."""
+    key: str
+    title: str = ""
+    reason: str
+    gaps: dict[str, float] = {}                 # period -> the gap that was accepted; a different gap is open again
+    by: str = "user:analyst"
+    at: str = Field(default_factory=now_iso)
 
 
 class ConsiderationItem(BaseModel):
@@ -196,6 +230,8 @@ class DealState(BaseModel):
     intangibles: dict[str, Any] = {}
     assembly: dict[str, Any] = {}
     questions: list[Question] = []
+    figure_edits: list[FigureEdit] = []         # figures typed over by the analyst, with reasons
+    accepted_checks: list[CheckAcceptance] = [] # failed checks accepted by the analyst, with reasons
     agents: dict[str, AgentState] = {}
     run_log: list[RunEvent] = []
     output_workbook: str | None = None          # path relative to the deal's run folder

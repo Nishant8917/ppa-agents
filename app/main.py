@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.routes import deals, evidence, files, review
+from app.routes import deals, evidence, files, issues, review, sheet
 from app import web
 from app.web import APP_DIR
 
@@ -15,6 +15,8 @@ app.include_router(deals.router)
 app.include_router(files.router)
 app.include_router(review.router)
 app.include_router(evidence.router)
+app.include_router(sheet.router)
+app.include_router(issues.router)
 
 
 @app.get("/brand/logo.svg", include_in_schema=False)

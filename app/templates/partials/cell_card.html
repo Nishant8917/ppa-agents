@@ -1,0 +1,72 @@
+{# expects: c (sheet.cell_card), deal, base_label, fsa_labels, running #}
+{% macro amount(v) %}{{ v | num(2) if v is not none else "blank" }}{% endmacro %}
+<article class="cc" data-ref="{{ c.sheet }}!{{ c.ref }}">
+  <header class="cc-hd">
+    <div><span class="cc-ref">{{ c.sheet }}!{{ c.ref }}</span>
+      {% if c.kind == "other" %}<h3>{{ c.text or "Empty cell" }}</h3>
+      {% elif c.kind == "client" %}<h3>{{ c.label }}</h3><p>{{ c.period }} · {{ c.tab.file }}</p>
+      {% else %}<h3>{{ c.label }}</h3><p>{{ c.period }}{% if c.projection %} (projection){% endif %}{% if c.kind == "line" %} · client line, feeds {{ c.fsa_label }}{% endif %}</p>{% endif %}</div>
+    <button class="iconbtn" type="button" data-close-cell aria-label="Close">{{ icon("x") }}</button>
+  </header>
+  {% if c.kind == "other" %}
+    <p class="muted">{% if c.formula %}A formula. It stays locked and updates when the figures it uses change.{% else %}Part of the template. It holds no client figure.{% endif %}</p>
+  {% elif c.kind == "client" %}
+  <div class="cc-val">{{ amount(c.value) }} <span>as the client sent it</span></div>
+  <div class="cc-rows">
+    {% for r in c.rows %}<div class="cc-row"><div class="cc-line"><span class="cc-name"><button class="linkish" type="button" data-goto="{{ r.ref }}">{{ r.ref }}</button></span><strong>{{ amount(r.value) }}</strong></div>
+      {% if r.fsa_ref %}<div class="cc-line"><span class="cc-name">then <button class="linkish" type="button" data-goto="{{ r.fsa_ref }}">{{ r.fsa_ref }}</button> {{ r.fsa_label }}</span></div>
+      {% else %}<p class="muted">Listed in Master Data for checking. It does not feed the FSA.</p>{% endif %}</div>{% endfor %}
+  </div>
+  {% else %}
+  <div class="cc-val">{{ amount(c.value) }} <span>{{ base_label }}</span>
+    {% if c.kind == "total" %}<span class="badge">Formula, locked</span>{% endif %}
+    {% if c.edits %}<span class="badge brand">Changed by you</span>{% endif %}</div>
+
+  {% if c.fail %}<div class="callout rose">{{ icon("circle-x") }}<div class="callout-body"><strong>A check fails here</strong>{{ c.fail }}</div></div>
+    {% if c.issue %}<button class="btn small" type="button" data-show-card="c:{{ c.issue.key }}">{{ icon("arrow-right") }}See how to settle it</button>{% endif %}{% endif %}
+  {% if c.accepted %}<div class="callout amber">{{ icon("info") }}<div class="callout-body"><strong>Gap accepted</strong>{{ c.accepted.reason }}</div></div>{% endif %}
+
+  {% for e in c.edits %}
+  <div class="cc-edit"><div>Was <strong>{{ amount(e.original) }}</strong>, now <strong>{{ amount(e.value) }}</strong><p>{{ e.reason }}</p></div>
+    <button class="btn small" type="button" hx-post="/deals/{{ deal.id }}/figures/{{ e.id }}/undo" hx-swap="none" {% if running %}disabled{% endif %}>{{ icon("undo-2") }}Undo</button></div>
+  {% endfor %}
+
+  {% if c.kind == "total" %}
+  <table class="cc-tbl"><tbody>
+    {% for p in c.parts %}<tr><td class="op">{{ "+" if p.sign > 0 else "−" }}</td>
+      <td>{% if p.ref %}<button class="linkish" type="button" data-goto="{{ p.ref }}">{{ p.label }}</button>{% else %}{{ p.label }}{% endif %}</td>
+      <td class="r">{{ p.value | num(2) if p.value is not none else "–" }}</td></tr>{% endfor %}
+    <tr class="total"><td></td><td>{{ c.label }}</td><td class="r">{{ c.sum | num(2) }}</td></tr>
+  </tbody></table>
+  {% else %}
+    {% if c.rows %}
+    <div class="cc-rows">
+    {% for r in c.rows %}
+      <div class="cc-row {% if r.review %}unsure{% endif %}">
+        <div class="cc-line"><span class="cc-name">{% if r.ref and c.kind == "input" %}<button class="linkish" type="button" data-goto="{{ r.ref }}" title="Show this line in Master Data">{{ r.label }}</button>{% else %}{{ r.label }}{% endif %}</span>
+          <strong>{{ amount(r.value) }}</strong>
+          {% if r.m %}<button class="srcicon" type="button" title="{{ r.m.source.file }}{% if r.m.source.sheet %} › {{ r.m.source.sheet }}{% elif r.m.source.page %}, page {{ r.m.source.page }}{% endif %}" aria-label="Show {{ r.label }} in {{ r.m.source.file }}"
+            hx-get="/deals/{{ deal.id }}/evidence/mapping?mid={{ r.m.id | q }}" hx-target="#drawer-body">{{ icon("file-text" if r.m.source.page else "file-spreadsheet") }}</button>{% endif %}</div>
+        {% if r.client %}<div class="cc-from">From {% for x in r.client %}<button class="linkish" type="button" data-goto="{{ x }}" title="Show the cell in the client's file">{{ x }}</button>{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+        {% if r.review %}<p class="cc-why">{{ icon("triangle-alert", "amber") }}{{ r.m.reasoning | fsa_words or "The agent was unsure which FSA line this belongs to." }}</p>{% endif %}
+        {% if r.m %}{% if r.review %}{% with m = r.m %}{% include "partials/line_form.html" %}{% endwith %}
+          {% else %}<details class="cc-move"><summary>{{ icon("chevron-right") }}Move to another FSA line</summary>{% with m = r.m %}{% include "partials/line_form.html" %}{% endwith %}</details>{% endif %}{% endif %}
+      </div>
+    {% endfor %}
+    </div>
+    {% else %}<p class="muted">No client line feeds this cell.</p>{% endif %}
+    {% if c.kind == "line" and c.fsa_ref %}<button class="btn small" type="button" data-goto="{{ c.fsa_ref }}">{{ icon("arrow-right") }}Show on the FSA sheet</button>{% endif %}
+
+    {% if c.adjustment %}<p class="muted">This row is worked out from your change. Change or undo it on the FSA sheet.</p>
+    {% else %}
+    <form class="cc-form" id="figure-form" hx-post="/deals/{{ deal.id }}/figures" hx-target="#cell-card" hx-swap="innerHTML">
+      <input type="hidden" name="sheet" value="{{ c.sheet }}"><input type="hidden" name="ref" value="{{ c.ref }}">
+      <label><span>New figure</span><input name="value" inputmode="decimal" autocomplete="off" placeholder="{{ amount(c.value) }}" required></label>
+      <label><span>Reason</span><input name="reason" autocomplete="off" maxlength="200" placeholder="For example: restated in the signed accounts" required></label>
+      <button class="btn small primary" type="submit" {% if running %}disabled title="Wait for the run to finish"{% endif %}>Save change</button>
+    </form>
+    {% endif %}
+  {% endif %}
+  {% for q in c.questions %}<button class="btn small" type="button" data-show-card="q:{{ q.id }}">{{ icon("info") }}See the open question</button>{% endfor %}
+  {% endif %}
+</article>

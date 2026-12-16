@@ -62,6 +62,7 @@ class SourceTable:
     classification_confidence: str = "low"
     title: str = ""
     footnotes: list[str] = field(default_factory=list)   # text printed under the table ("figures include ...")
+    stored: str = ""                      # the upload's stored file name (display names can repeat)
     kinds_stated: bool = True             # False: no column says actual/estimate; the sheet's default was used
 
     @property

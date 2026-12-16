@@ -1,6 +1,8 @@
 """Evidence drawer and document viewer: every figure shown on the document it came from."""
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
@@ -49,12 +51,23 @@ def mapping(request: Request, deal_id: str, mid: str):
     return templates.TemplateResponse(request, "partials/evidence_mapping.html", {**view_globals(state), "me": me})
 
 
+@router.get("/deals/{deal_id}/evidence/total", response_class=HTMLResponse)
+def total(request: Request, deal_id: str, key: str, period: str):
+    """A failed check's evidence: the client's reported total on its own document, not the first line under it."""
+    state = _load(deal_id)
+    try:
+        te = E.total_evidence(state, key, period)
+    except KeyError:
+        raise HTTPException(404, "This check is no longer there.")
+    return templates.TemplateResponse(request, "partials/evidence_total.html", {**view_globals(state), "te": te})
+
+
 @router.get("/deals/{deal_id}/docs")
 def docs_home(deal_id: str):
     state = _load(deal_id)
     first = next((f for f in state.files if f.kind in VIEWABLE and f.role != "template"), None)
     if first is None:
-        return RedirectResponse(f"/deals/{deal_id}#documents", status_code=303)
+        return RedirectResponse(f"/deals/{deal_id}?step=documents", status_code=303)
     return RedirectResponse(f"/deals/{deal_id}/docs/{first.name}", status_code=303)
 
 
@@ -98,7 +111,7 @@ def doc(request: Request, deal_id: str, name: str, sheet: str | None = None, cel
         if cur is None:          # open on the sheet with the most extracted figures
             by_sheet = {n: sum(1 for mk in marks if mk.loc.sheet == n and mk.kind == "value") for n in names}
             cur = max(names, key=lambda n: by_sheet[n]) if names else None
-        ctx["parts"] = [{"label": n, "on": n == cur, "href": f"/deals/{deal_id}/docs/{rec.name}?sheet={n}",
+        ctx["parts"] = [{"label": n, "on": n == cur, "href": f"/deals/{deal_id}/docs/{quote(rec.name)}?sheet={quote(n, safe='')}",
                          "count": sum(1 for mk in marks if mk.loc.sheet == n and mk.kind == "value")} for n in names]
         ctx["grid"] = E.sheet_view(path, cur, marks, focus=cell.upper() if cell else None)
         ctx["focus_cell"] = cell.upper() if cell else None

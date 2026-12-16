@@ -1,22 +1,16 @@
 {% set s = summary %}
-<aside class="stepnav" id="summary-panel"
-  hx-get="/deals/{{ deal.id }}/panel/summary{% if running %}?polling=1{% endif %}"
-  hx-trigger="{% if running %}every 2000ms, {% endif %}agents-done from:body, agents-changed from:body, run-started from:body, files-changed from:body"
-  hx-swap="outerHTML">
-  <ol>
-    <li class="{{ 'done' if s.files else 'cur' }}"><a href="#documents"><span class="n">1</span>Documents<span class="badge">{{ s.files or "" }}</span></a></li>
-    <li class="{{ 'cur' if running else ('done' if s.agents_done else ('attn' if s.agent_error else '')) }}"><a href="#run"><span class="n">2</span>Agent run
-      <span class="badge">{% if running %}<span class="spin on"></span>{% elif s.agent_error %}{{ s.agent_error }}{% elif s.agents_done %}Done{% endif %}</span></a></li>
-    <li class="{{ 'attn' if s.blocking_q else ('done' if s.agents_done and not s.open_q else '') }}"><a href="#questions"><span class="n">3</span>Questions<span class="badge">{{ s.open_q or "" }}</span></a></li>
-    <li class="{{ 'done' if s.mapped_n else '' }}"><a href="#statements"><span class="n">4</span>Financial statements</a></li>
-    <li class="{{ 'attn' if s.low_n else ('done' if s.mapped_n else '') }}"><a href="#mapping"><span class="n">5</span>Line mapping<span class="badge">{% if s.low_n %}{{ s.low_n }} to review{% elif s.mapped_n %}{{ s.mapped_n }}{% endif %}</span></a></li>
-    <li class="{{ 'attn' if s.checks_fail else ('done' if s.checks_pass else '') }}"><a href="#checks"><span class="n">6</span>Checks<span class="badge">{% if s.checks_fail %}{{ s.checks_fail }} failed{% elif s.checks_pass %}{{ s.checks_pass }} pass{% endif %}</span></a></li>
-    <li class="{{ 'done' if state.output_workbook else '' }}"><a href="#output"><span class="n">7</span>Output workbook</a></li>
-  </ol>
-  {% if s.mapped_n %}
-  <div class="meta">
-    <div><b>{{ s.mapped_pct }}%</b> of lines mapped with high or medium confidence</div>
-    <div style="margin-top:6px"><b>{{ s.sourced }}</b> figures, each linked to a source cell or PDF line</div>
-  </div>
-  {% endif %}
-</aside>
+<nav class="decktabs" id="summary-panel" aria-label="Deal"
+  hx-get="/deals/{{ deal.id }}/panel/summary?step={{ step }}{% if running %}&polling=1{% endif %}"
+  hx-trigger="{% if running %}every 2000ms, {% endif %}agents-done from:body, agents-changed from:body, run-started from:body, files-changed from:body, workbook-changed from:body"
+  hx-swap="outerHTML" hx-disinherit="*">
+  {% for key, title, ic in steps %}
+    {% if key == "documents" %}{% set t, tone = (s.files or ""), "" %}
+    {% elif key == "workspace" %}
+      {% if running %}{% set t, tone = "Running", "brand" %}
+      {% elif s.agent_error == "Failed" %}{% set t, tone = "Failed", "rose" %}
+      {% elif qs.open or review.review or moved_edits %}{% set t, tone = (qs.open + review.review | length + moved_edits | length) ~ " open", "amber" %}
+      {% else %}{% set t, tone = "", "" %}{% endif %}
+    {% else %}{% set t, tone = ((review.review | length) ~ " to review" if review.review else ""), "amber" %}{% endif %}
+    <a href="/deals/{{ deal.id }}?step={{ key }}" {% if key == step %}aria-current="page"{% endif %}>{{ icon(ic) }}{{ title }}{% if t %}<span class="s {{ tone }}">{{ t }}</span>{% endif %}</a>
+  {% endfor %}
+</nav>

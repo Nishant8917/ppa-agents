@@ -60,11 +60,12 @@ def test_full_ui_flow():
     assert state.agents["data_entry"].status in ("done", "blocked")   # tiny file: BS can't balance
     r = client.get(f"/deals/{deal_id}/panel/agents?polling=1")
     assert r.headers.get("HX-Trigger") == "agents-done"
-    for p in ("files", "mappings", "questions", "workbook", "fsa"):
+    for p in ("files", "mappings", "agent_panel", "dealbar", "summary"):
         assert client.get(f"/deals/{deal_id}/panel/{p}").status_code == 200
     assert client.get(f"/deals/{deal_id}/log").status_code == 200
-    assert "Revenue Segment 1" in client.get(f"/deals/{deal_id}/panel/fsa").text
-    assert client.get(f"/deals/{deal_id}/download").status_code == 200
+    assert "Revenue Segment 1" in client.get(f"/deals/{deal_id}/sheet?name=FSA-PL").text
+    assert client.get(f"/deals/{deal_id}/download").status_code == 409       # unbalanced: no final, a draft is fine
+    assert client.get(f"/deals/{deal_id}/download?draft=1").status_code == 200
 
 
 def test_demo_deal_end_to_end(recorded_llm):
@@ -77,7 +78,9 @@ def test_demo_deal_end_to_end(recorded_llm):
     state = store.load(deal_id)
     assert set(state.agents) == {"data_entry"} and state.agents["data_entry"].status == "done"
     page = client.get(f"/deals/{deal_id}").text
-    assert "FSA-PL" in page and "SPA Reader" not in page and "Consideration" not in page
+    assert "SPA Reader" not in page and "Consideration" not in page
+    page = client.get(f"/deals/{deal_id}?step=output").text           # the workbook step names the template tabs
+    assert "FSA-PL" in page and "SPA Reader" not in page
     wb = client.get(f"/deals/{deal_id}/download")
     assert wb.status_code == 200
     assert "Master Data" in load_workbook(io.BytesIO(wb.content)).sheetnames

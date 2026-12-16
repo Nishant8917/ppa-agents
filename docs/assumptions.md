@@ -66,7 +66,7 @@ Conventions chosen where GT's practice was not yet confirmed. Each is configurab
 
 ## GT FSA template + Master Data sheet (Dec 2026, agreed with GT)
 - GT's FSA template file is the authority. It lives in `data/templates/` (never committed) and is picked up automatically; an upload tagged "GT template" takes precedence.
-- The workbook we produce = GT's two sheets, unchanged, plus one added sheet, **Master Data**: every client line item as reported (label, heading, figures per year in the deal unit, source file/page, review note) and the FSA line it feeds.
+- The workbook we produce = GT's two sheets, unchanged, plus added sheets: the client's own files, Link Check and Client Files (see "Client files inside the workbook") and **Master Data**: every client line item as reported (label, heading, figures per year in the deal unit, source file/page, review note) and the FSA line it feeds.
 - FSA input cells hold `SUMIFS` links to Master Data by FSA line, so the FSA sheets always equal Master Data. To move a line, change its FSA line (dropdown) in Master Data. Blank FSA line = not used (client totals and unused lines are listed, greyed).
 - Only these cells in GT's sheets are written: input cells that are not formulas, the first-year cell C10 on each sheet (every other year header is `=previous+1`), and the Revenue Segment 1/2/3 label cells (stream names, agreed).
 - Years: the latest actual year sits in the last actual column (G), because the first projection column is `=G10+1`; with fewer than 5 actual years the leftmost actual columns stay empty.
@@ -143,3 +143,31 @@ engagements (85 external workbook links, ~3,600 stale named ranges, a SharePoint
 any cell. `python -m ppa.tools.sanitize_template` removes them by editing the package XML only; sheets, cells,
 formulas and styles are unchanged (verified cell by cell, and a real-case rerun gives identical figures).
 Any future template version must go through the same tool before it is committed.
+
+## Excel workspace (Dec 2026)
+
+- **Typed-over figures keep the original.** Input figures can be changed in the preview with a reason; formulas stay locked. If one client line feeds the FSA cell, that line's Master Data figure changes and its Review column says what it was. If several lines (or none) feed it, an "Analyst adjustment" row carries the difference and the client's lines stay as they are. The FSA cell keeps its SUMIFS link either way. Edits are stored apart from the agent's output (`ppa/state/edits.py`), survive re-runs and can be undone.
+- **Edits re-test the checks in code.** Subtotal and balance checks are recomputed at once, without the model. An edit that opens a P&L gap shows as a failed check, not as a question about the client's file; an unbalanced balance sheet always raises its blocking question.
+- **An edit whose base moved is flagged.** If a re-mapping later changes the figure under an edit, the analyst is asked to keep or undo it.
+- **The model's placements are kept between runs** (`model_answers.json` in the deal folder). A line is asked again only if its table, label, heading, neighbours, figures or the prompt changed, so confirming one line never moves another.
+- **No changes while a run is in progress.** A run saves the state it started from, so answers, mappings and edits are refused until it ends.
+- **One card per problem.** Failed checks are grouped (`ppa/state/issues.py`): a total whose gap only repeats one above it (EBIT, PBT, PAT after EBITDA) is folded into the first, and both balance sheet totals are folded into the balance. A gap counts as "the same" within 2% of itself, because client plans round each line.
+- **A fix is suggested only with evidence.** The change is tried on the figures in code, and offered only if it closes the gap in every failing year and breaks no other check. Amounts must match within 0.2% (or 0.11 for rounding), much tighter than the check tolerance. Otherwise the card names what looks missing or zero and says to ask the client.
+- **Unbalanced balance sheet: draft only.** The draft can always be downloaded, with "DRAFT_does-not-balance" in its name and a red note on Master Data. The final workbook is held back until the gap is fixed or accepted with a reason. Other failed checks do not block it.
+- **An acceptance covers the gap it was given for.** The reason is written on Master Data. If the gap changes, the problem is open again. It can be taken back.
+- **A check's evidence is the client's reported total**, at the exact cell (or page and line) for the failing year, not the first line under it.
+- **Profit lines with the statement's own numbering** ("3 Profit before tax") are results, not lines to add into the next total.
+- **Line mapping shows Master Data's rows.** The same line read from several files is one row, and moving it moves it for every file.
+
+## Client files inside the workbook (Dec 2026)
+- **The chain is live:** client tab (C1, C2, ...) -> Master Data -> FSA-PL / FSA -BS. Every step is a formula. GT's two sheets, their formulas and their figures are unchanged by it. GT's sheets stay first; the added tabs follow.
+- **Excel files are copied cell for cell at the same addresses**, so D16 in the tab is D16 in the client's file. Results are copied, not the client's own formulas: those can point at other files, and what was read must stay what was sent. Every visible sheet is copied, also those that feed nothing (order book, customer list). Hidden sheets are not read or copied; Client Files lists them. Limit: 5,000 rows and 100 columns per sheet.
+- **A figure the client typed as text** ("1,204.5", "(45)", "-") becomes a number in the tab, because Excel cannot calculate with text. Client Files counts them.
+- **PDFs are converted line by line:** one tab per PDF, one row per printed line with its page and line number, each figure in its own cell under its year. Columns that are not full years (quarters) are kept as "Other column". Up to 40 pages are converted in full; for longer PDFs only the pages with a table. Scans without text are not converted.
+- **Units:** a figure in another unit is multiplied by a cell on Client Files (e.g. `=100000/1000000` for lakh to million), never by a number hidden in the formula. No exchange rate is assumed: USD reference rows stay in USD.
+- **Signs:** where GT's sheet needs the opposite sign, the link starts with a minus.
+- **A wrong link is never written.** Before writing, the client cells must give exactly the figure the agent read. If not (the file was replaced after the run, say), the figure stays typed, in blue, and Link Check says why. After writing, the whole workbook is worked out again from the client tabs and compared with the agent's figures.
+- **Link Check** has two live tables: the client's own totals against GT's totals, and every Master Data figure against the figure read. A difference in the first is the client's rounding, lines that do not add up in the client's file, or an open mapping.
+- **Figures the analyst types over** stay typed in Master Data. Link Check keeps the client's figure and its cell.
+- **Colours:** green text = link to another sheet, blue text = typed figure, green fill in a client tab = feeds the FSA.
+- Deal documents (SPA, funds flow) are not copied: they hold no P&L or balance sheet lines.

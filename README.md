@@ -60,7 +60,7 @@ regenerates it from the code (one sheet per agent, I/O mapping, external inputs)
 3. Start: `./run.sh` (Mac/Linux) or `run.bat` (Windows), open http://127.0.0.1:8000.
 4. New deal → name, currency, base unit (e.g. INR lakh) → upload the company's statements (Excel or PDF annual
    report) and any projections / business plan → **Run** Data Entry → answer questions → download `output.xlsx`.
-5. Check: FSA P&L / FSA BS figures and years, the BS check row ≈ 0, the Master Data tab's sources, projections in
+5. Check: FSA P&L / FSA BS figures and years, the BS check row ≈ 0, the Master Data tab's sources, Link Check (0 figures typed, largest difference 0), projections in
    the projection columns. Report issues by FSA line and year; keep client files under `data/` and out of the repo.
 
 ## Checking a figure (evidence)

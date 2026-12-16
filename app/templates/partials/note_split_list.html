@@ -1,0 +1,28 @@
+{# expects: splits, fsa #}
+    {% for sp in splits %}
+    <div class="split">
+      <div class="split-hd">
+        <strong>{{ sp.face_label }}</strong> <span class="muted">{{ sp.face_where }}</span>
+        {{ icon("arrow-right", "muted") }} <strong>{{ sp.note_ref }}</strong> <span class="muted">{{ sp.note_title }}</span>
+        <span class="sp"></span>
+        {% if sp.status == "split" %}<span class="badge emerald">Split · adds up</span>
+        {% elif sp.status == "partial" %}<span class="badge amber">Split except {{ sp.kept_periods | join(", ") }}</span>
+        {% else %}<span class="badge rose">Kept as one line · note doesn't add up</span>{% endif %}
+      </div>
+      <div class="scroll">
+      <table class="tbl math">
+        <thead><tr><th>Note line</th><th>FSA line</th>{% for p in grid.periods if p.endswith("A") %}<th class="r">{{ p }}, {{ base_label }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for l in sp.lines %}
+          <tr><td>{{ l.label }}</td>
+            <td>{{ l.fsa_label }}{% if l.fsa_id != sp.face_fsa %} <span class="badge brand">Moved</span>{% endif %}</td>
+            {% for p in grid.periods if p.endswith("A") %}
+              <td class="r {% if p in sp.kept_periods %}muted{% endif %}">{{ l["values"].get(p) | num }}</td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </div>
+    {% endfor %}

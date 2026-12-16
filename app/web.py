@@ -1,16 +1,21 @@
 """Shared web helpers: templates and view-model builders used by several routes."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
+
+from app.icons import icon
 
 from ppa import config
 from ppa.intake import fsa, units
 from ppa.agents.registry import active_agents
 from ppa.orchestrator import runner
 from ppa.orchestrator.graph import build_graph, stages, topo_order
+from ppa.state import edits, issues, lines
 from ppa.state.models import DealState
 
 APP_DIR = Path(__file__).resolve().parent
@@ -18,8 +23,10 @@ templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
 STATUS_LABEL = {
     "not_run": "Not run", "queued": "Queued", "running": "Running", "done": "Done",
-    "blocked": "Blocked", "error": "Error", "not_built": "Planned",
+    "blocked": "Needs answers", "error": "Failed", "not_built": "Planned",
 }
+STATUS_TONE = {"running": "brand", "done": "emerald", "blocked": "amber", "error": "rose"}
+CONF_TONE = {"high": "emerald", "medium": "neutral", "low": "amber"}
 CLASS_LABEL = {
     "pnl": "P&L", "bs": "Balance sheet", "cashflow": "Cash flow", "projections": "Projections",
     "customer_list": "Customer list", "order_book": "Order book", "headcount": "Headcount",
@@ -28,7 +35,8 @@ CLASS_LABEL = {
 }
 METHOD_LABEL = {"synonym": "GT synonym list", "client_memory": "Saved for this client", "fuzzy": "Close match",
                 "llm": "Model (reasoned)", "user": "Set by analyst", "none": "Rule"}
-templates.env.globals.update(STATUS_LABEL=STATUS_LABEL, CLASS_LABEL=CLASS_LABEL, METHOD_LABEL=METHOD_LABEL)
+templates.env.globals.update(STATUS_LABEL=STATUS_LABEL, STATUS_TONE=STATUS_TONE, CONF_TONE=CONF_TONE, CLASS_LABEL=CLASS_LABEL,
+                             METHOD_LABEL=METHOD_LABEL)
 
 
 def asset(name: str) -> str:
@@ -68,6 +76,85 @@ def _num(v, dp: int = 1) -> str:
 
 
 templates.env.filters["num"] = _num
+templates.env.globals["icon"] = icon
+
+
+def _inline(text: str) -> str:
+    """**bold** and `code` inside already-escaped text."""
+    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
+
+
+def markdown(text: str | None) -> Markup:
+    """A small, safe Markdown subset for agent questions: paragraphs, **bold**, `code`, "- " lists and
+    pipe tables (a "--:" separator cell right-aligns that column). Everything is HTML-escaped first."""
+    if not text:
+        return Markup("")
+    out: list[str] = []
+    blocks = re.split(r"\n\s*\n", str(escape(text)).strip())
+    for block in blocks:
+        lines = [ln.rstrip() for ln in block.split("\n") if ln.strip()]
+        if lines and all(ln.lstrip().startswith("|") for ln in lines):
+            rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in lines]
+            sep = next((i for i, r in enumerate(rows) if all(re.fullmatch(r":?-{2,}:?", c) for c in r)), None)
+            right = [c.endswith(":") for c in rows[sep]] if sep is not None else []
+            head = rows[:sep] if sep is not None else []
+            body = rows[sep + 1:] if sep is not None else rows
+            cls = lambda i: ' class="r"' if i < len(right) and right[i] else ""
+            html = "<table>"
+            if head:
+                html += "<thead>" + "".join("<tr>" + "".join(f"<th{cls(i)}>{_inline(c)}</th>" for i, c in enumerate(r))
+                                            + "</tr>" for r in head) + "</thead>"
+            html += "<tbody>" + "".join("<tr>" + "".join(f"<td{cls(i)}>{_inline(c)}</td>" for i, c in enumerate(r))
+                                        + "</tr>" for r in body) + "</tbody></table>"
+            out.append(html)
+        elif lines and all(ln.lstrip().startswith("- ") for ln in lines):
+            out.append("<ul>" + "".join(f"<li>{_inline(ln.lstrip()[2:])}</li>" for ln in lines) + "</ul>")
+        else:
+            out.append("<p>" + _inline("<br>".join(lines)) + "</p>")
+    return Markup("".join(out))
+
+
+templates.env.filters["md"] = markdown
+# Answer options carry a machine id in brackets ("Other expenses [other_expenses]"): show the words only.
+templates.env.filters["opt_label"] = lambda o: re.sub(r"\s*\[[A-Za-z0-9_]+\]\s*$", "", str(o))
+
+
+def _filesize(n: int | None) -> str:
+    n = n or 0
+    return f"{n / 1024 / 1024:.1f} MB" if n >= 1024 * 1024 else f"{max(1, round(n / 1024))} KB"
+
+
+templates.env.filters["filesize"] = _filesize
+
+
+def _fsa_words(text: str | None) -> str:
+    """The model sometimes writes FSA line codes in its reasons ("selling_marketing"): show the line's name."""
+    ids = fsa.by_id()
+    return re.sub(r"\b[a-z]+(?:_[a-z0-9]+)+\b", lambda m: ids[m.group(0)].label if m.group(0) in ids else m.group(0), text or "")
+
+
+templates.env.filters["fsa_words"] = _fsa_words
+
+
+def _src_chips(text: str | None) -> list[dict]:
+    """Master Data's source text ("file › sheet; file p.2") as chips that point at the source cards."""
+    out = []
+    for part in [x.strip() for x in (text or "").split(";") if x.strip()]:
+        m = re.match(r"(.+?) p\.(\d+)$", part)
+        if m:
+            file, where, key = m.group(1), f"p.{m.group(2)}", f"p{m.group(2)}"
+        elif " › " in part:
+            file, where = part.split(" › ", 1)
+            key = where
+        else:
+            file, where, key = part, "", ""
+        short = file if len(file) <= 26 else file[:25] + "…"
+        out.append({"file": file, "key": key, "label": short + (f" · {where}" if where else "")})
+    return out
+
+
+templates.env.filters["src_chips"] = _src_chips
 templates.env.globals["UNIT_LABELS"] = units.LABELS
 
 
@@ -123,50 +210,6 @@ def fsa_option_labels(state: DealState) -> dict[str, str]:
     return out
 
 
-def fsa_view(state: DealState) -> dict:
-    """FSA P&L / BS grids for the preview: inputs from state, subtotals recomputed in Python."""
-    fin = state.financials
-    periods = fin.periods_actual + fin.periods_estimate
-    if not periods:
-        return {}
-    per_period = {p: {fid: v[p].value for fid, v in {**fin.historicals}.items() if p in v} for p in periods}
-    for fid, v in fin.projections.items():
-        for p, val in v.items():
-            per_period.setdefault(p, {})[fid] = val.value
-    subtotals = {p: fsa.compute_subtotals(vals) for p, vals in per_period.items()}
-    view = {}
-    for stmt in ("pnl", "bs"):
-        rows = []
-        for li in fsa.items(stmt):
-            series = {**fin.historicals.get(li.id, {}), **fin.projections.get(li.id, {})}
-            cells = []
-            for p in periods:
-                if li.is_subtotal:
-                    has_any = bool(per_period.get(p)) and any(
-                        fsa.by_id()[k].statement == stmt for k in per_period.get(p, {}))
-                    cells.append({"v": subtotals[p].get(li.id) if has_any else None, "tip": "formula"})
-                else:
-                    v = series.get(p)
-                    src = v.sources[0] if v and v.sources else None
-                    tip = ""
-                    if src:
-                        tip = f"{src.file}{' › ' + src.sheet if src.sheet else ''} {src.cell or ''}".strip()
-                        if v.reasoning:
-                            tip += f" · {v.reasoning}"
-                    cells.append({"v": v.value if v else None, "tip": tip,
-                                  "conf": v.confidence if v else None})
-            if li.is_subtotal or any(c["v"] is not None for c in cells):
-                name = (fin.segment_labels or {}).get(li.id)
-                rows.append({"fid": li.id, "label": name or li.label, "gt_label": li.label if name else None,
-                             "sub": li.is_subtotal, "cells": cells})
-        if any(not r["sub"] for r in rows):
-            view[stmt] = rows
-    bal = [round(subtotals[p].get("total_assets", 0) - subtotals[p].get("total_equity_and_liabilities", 0), 3)
-           for p in periods]
-    return {"periods": periods, "unit": units.LABELS.get(fin.unit or "", fin.unit), "grids": view,
-            "balance": bal}
-
-
 def summary_view(state: DealState, board: list[dict], open_q: list) -> dict:
     """Headline tiles and the stage strip for the workspace."""
     maps = state.mapping_log
@@ -180,7 +223,6 @@ def summary_view(state: DealState, board: list[dict], open_q: list) -> dict:
     fin = state.financials
     return {
         "agent_error": next((STATUS_LABEL[a["status"]] for a in built if a["status"] in ("error", "blocked")), None),
-        "low_n": sum(1 for m in maps if m.confidence == "low"),
         "sourced": sum(1 for g in (fin.historicals, fin.projections) for per in g.values()
                        for v in per.values() if v.sources),
         "files": len(state.files),
@@ -202,61 +244,278 @@ def summary_view(state: DealState, board: list[dict], open_q: list) -> dict:
 def view_globals(state: DealState) -> dict:
     """What every deal page and evidence fragment needs."""
     return {"state": state, "deal": state.deal,
+            "base_label": units.LABELS.get(state.deal.base_unit, state.deal.base_unit),
             "file_names": {f.original_name: f.name for f in state.files} | {f.name: f.name for f in state.files}}
 
 
-def _question_links(state: DealState) -> dict[str, str]:
-    """Question -> evidence fragment URL, where the question is about one figure or one client line."""
-    out = {}
+# ---------------------------------------------------------------- deal workspace steps
+STEPS = [
+    ("documents", "Documents", "file-text"),
+    ("workspace", "Workspace", "table-2"),
+    ("mapping", "Line mapping", "arrow-left-right"),
+]
+# the workspace took the place of these steps; links to them still work
+MERGED_STEPS = {"run", "statements", "checks", "output"}
+
+
+def waiting(state: DealState, found: list | None = None) -> dict:
+    """What is open on a deal: the agent's questions plus the failed checks, each problem counted once."""
+    found = issues.build(state) if found is None else found
+    about_checks = {qid for i in found for qid in i.question_ids}
+    qs = [q for q in state.questions if not q.answer and q.id not in about_checks]
+    open_i = [i for i in found if not i.accepted]
+    n = len(qs) + len(open_i)
+    blocking = sum(1 for q in qs if q.blocking) + sum(1 for i in open_i if i.blocking)
+    label = (f"{n} item{'s' if n != 1 else ''} open" + (f", {blocking} blocking" if blocking else "")) if n else "Nothing open"
+    return {"open": n, "blocking": blocking, "label": label, "questions": qs, "issues": open_i}
+
+
+def not_final(state: DealState, found: list | None = None) -> str | None:
+    """Why the final workbook is held back, in one sentence; None when it is ready."""
+    w = waiting(state, found)
+    if any(i.kind == issues.BALANCE for i in w["issues"]):
+        return "the balance sheet does not balance. Fix it, or accept the gap with a reason."
+    if w["blocking"]:
+        return "a blocking question is open."
+    return None
+
+
+def choose_step(state: DealState, wanted: str = "", running: bool = False) -> str:
+    """The step a deal opens on: the one asked for, else where the analyst's attention is needed."""
+    if wanted in {k for k, _, _ in STEPS}:
+        return wanted
+    if wanted in MERGED_STEPS or running:
+        return "workspace"
+    return "workspace" if state.files else "documents"
+
+
+def _short_file(name: str, n: int = 32) -> str:
+    return name if len(name) <= n else name[: n - 1] + "…"
+
+
+def _where(ref) -> str:
+    if ref.sheet:
+        return f"{ref.sheet} {ref.cell or ''}".strip()
+    if ref.page:
+        from app.evidence import loc_of
+        loc = loc_of(ref)
+        return f"page {ref.page}" + (f", line {loc.line}" if loc.line else "")
+    return ""
+
+
+def _unsure(ms: list) -> bool:
+    return any(m.confidence == "low" and m.method != "user" for m in ms)
+
+
+def mapping_grid(state: DealState) -> dict:
+    """Line mapping as a sheet: the client's lines down (as Master Data has them), years across, and the FSA line
+    each one feeds. Lines that feed the same FSA line sit together, with their total under them."""
+    fin = state.financials
+    periods = fin.periods_actual + fin.periods_estimate
     ids = fsa.by_id()
-    for q in state.questions:
-        parts = q.field_path.split(".")
-        base = f"/deals/{state.deal.id}/evidence"
-        if parts[0] == "financials" and len(parts) == 3 and parts[1] in ids:
-            out[q.id] = f"{base}/cell?fid={parts[1]}&period={quote(parts[2], safe='')}"
-        elif q.field_path.startswith("mapping_log."):
-            out[q.id] = f"{base}/mapping?mid={quote(q.field_path[len('mapping_log.'):], safe='')}"
-        elif q.field_path.startswith("financials.checks.src:"):
-            key = q.field_path[len("financials.checks.src:"):].rsplit(":", 1)[0]
-            if any(m.id == key for m in state.mapping_log):
-                out[q.id] = f"{base}/mapping?mid={quote(key, safe='')}"
-    return out
+    seg = fin.segment_labels or {}
+    behind, orphans = lines.decisions(state)
+    n_at = 0
+
+    def row(label, values, ms, role, fid, heading="", review="") -> dict:
+        nonlocal n_at
+        n_at += 1
+        lead = next((m for m in ms if _unsure([m])), ms[0] if ms else None)
+        srcs = [{"mid": m.id, "file": m.source.file, "where": _where(m.source), "pdf": bool(m.source.page),
+                 "tip": f"{m.source.file}, {_where(m.source)}"} for m in ms]
+        last = next((p for p in reversed(periods) if values.get(p) is not None), None)
+        return {"n": n_at, "label": label, "heading": heading, "values": [values.get(p) for p in periods], "ms": ms, "m": lead,
+                "role": role, "fid": fid or "unmapped", "sources": srcs, "unsure": _unsure(ms), "period": last,
+                "value": values.get(last) if last else None, "decided": any(m.method == "user" for m in ms),
+                "why": lead.reasoning if lead else review, "how": METHOD_LABEL.get(lead.method, lead.method) if lead else "",
+                "conf": lead.confidence if lead else "", "text": " ".join([label, *(s["file"] for s in srcs)]).lower()}
+
+    sections = [{"key": "pnl", "title": "Profit & loss", "groups": []}, {"key": "bs", "title": "Balance sheet", "groups": []},
+                {"key": "unused", "title": "Not added to the FSA: the client's totals, and lines left out", "groups": []}]
+    by = {s["key"]: s for s in sections}
+    pos = {li.id: i for i, li in enumerate(fsa.catalog())}
+    used: dict[str, list] = {}
+    rest = []
+    for r, ms in zip(fin.master_rows, behind):
+        if r.get("role") == "input":
+            used.setdefault(r["fsa_id"], []).append((r, ms))
+        elif r.get("role") != "reference" and ms:
+            rest.append((r, ms))
+    for fid in sorted(used, key=lambda f: pos.get(f, 999)):
+        li = ids[fid]
+        rows = [row(r["label"], r.get("values") or {}, ms, "adjustment" if r.get("adjustment") else "input", fid,
+                    r.get("heading") or "", r.get("review") or "") for r, ms in used[fid]]
+        sums = [round(sum(v for v in col if v is not None), 6) if any(v is not None for v in col) else None
+                for col in zip(*(x["values"] for x in rows))] if len(rows) > 1 else None
+        by[li.statement]["groups"].append({"fid": fid, "label": seg.get(fid) or li.label, "rows": rows, "sums": sums,
+                                           "period": rows[0]["period"]})
+    left = [row(r["label"], r.get("values") or {}, ms, r["role"], ms[0].fsa_id, r.get("heading") or "") for r, ms in rest]
+    left += [row(m.source_label, {}, [m], "none", m.fsa_id) for m in orphans]
+    if left:
+        by["unused"]["groups"].append({"fid": None, "label": "", "rows": left, "sums": None, "period": None})
+    all_rows = [x for s in sections for g in s["groups"] for x in g["rows"]]
+    return {"periods": periods, "sections": [s for s in sections if s["groups"]], "n": len(all_rows), "n_used": len(all_rows) - len(left),
+            "n_unused": len(left), "review": [x for x in all_rows if x["unsure"]], "n_decided": sum(1 for x in all_rows if x["decided"])}
 
 
-def _check_links(state: DealState, names: dict[str, str]) -> dict[str, str]:
-    out = {}
+CHECK_KINDS = {
+    "bal": ("Total assets must equal equity + liabilities.", "Equity + liabilities", "Total assets"),
+    "sub": ("The FSA total rebuilt from the mapped lines must equal the client's own figure.", "Client's figure", "Rebuilt from lines"),
+    "src": ("A total printed in the client's file must equal the lines above it.", "Lines added up", "Printed total"),
+    "per": ("The years run in order, with no gaps.", "Expected", "Found"),
+}
+_KIND_ORDER = {"bal": 0, "sub": 1, "src": 2, "per": 3}
+
+
+def check_groups(state: DealState, base_label: str) -> dict:
+    """Checks grouped by what they test (one group per line, all its years), failed groups first."""
+    groups: dict[str, dict] = {}
     for c in state.financials.checks:
-        if c.id.startswith("src:"):
-            key = c.id[4:].rsplit(":", 1)[0] if c.period else c.id[4:]
-            stored = names.get(key.split("|", 1)[0])
-            if stored:
-                out[c.id] = f"/deals/{state.deal.id}/docs/{quote(stored, safe='')}?focus={quote(key, safe='')}"
-    return out
+        kind = c.id.split(":", 1)[0]
+        key = c.id.rsplit(":", 1)[0] if c.period and c.id.endswith(":" + c.period) else c.id
+        g = groups.get(key)
+        if g is None:
+            rule, exp_label, act_label = CHECK_KINDS.get(kind, ("", "Expected", "Found"))
+            title = c.name
+            if kind == "src":
+                lab = re.search(r"'([^']+)'", c.message)
+                parts = key.split(":", 1)[-1].split("|")
+                where = parts[0] + (f" › {parts[1]}" if len(parts) > 1 and not re.fullmatch(r"p\d+", parts[1])
+                                    else (f" p.{parts[1][1:]}" if len(parts) > 1 else ""))
+                title = f"{lab.group(1) if lab else 'Client total'} adds up"
+                g_where = where
+            else:
+                g_where = ""
+            g = groups[key] = {"key": key, "kind": kind, "title": title, "where": g_where, "rule": rule,
+                               "exp_label": exp_label, "act_label": act_label, "rows": [], "status": "pass",
+                               "unit": "source units" if kind == "src" else base_label, "message": c.message}
+        g["rows"].append(c)
+        if c.status == "fail" or (c.status == "warn" and g["status"] == "pass"):
+            g["status"] = c.status
+            g["message"] = c.message
+    for g in groups.values():
+        g["rows"].sort(key=lambda c: c.period or "")
+        bad = [c for c in g["rows"] if c.status != "pass"]
+        periods = [c.period for c in g["rows"] if c.period]
+        g["periods"] = (periods[0] if len(periods) == 1 else f"{periods[0]}–{periods[-1]}") if periods else ""
+        g["has_numbers"] = any(c.expected is not None or c.actual is not None for c in g["rows"])
+        if bad and len(g["rows"]) > 1:
+            worst = max((abs(c.diff or 0) for c in bad), default=0)
+            g["result"] = (f"Off in {len(bad)} of {len(g['rows'])} years"
+                           + (f", by up to {_num(worst, 2)} {g['unit']}" if worst else "") + ".")
+        elif bad:
+            g["result"] = bad[0].message
+        else:
+            g["result"] = (f"Equal in all {len(g['rows'])} years." if len(g["rows"]) > 1 else
+                           (g["rows"][0].message or "Passed."))
+    ordered = sorted(groups.values(), key=lambda g: (_KIND_ORDER.get(g["kind"], 9), g["title"]))
+    return {"failed": [g for g in ordered if g["status"] != "pass"],
+            "passed": [g for g in ordered if g["status"] == "pass"],
+            "n_checks": len(state.financials.checks)}
+
+
+def run_steps(state: DealState, running: bool, summary: dict, checks: dict, qs: dict, base_label: str) -> list[dict]:
+    """The Data Entry agent's work as a chain of steps: what it did, on what, with what result."""
+    de = state.agents.get("data_entry")
+    ran = bool(de and de.last_run) and not running
+    files = [f for f in state.files if f.role != "template"]
+    fin = state.financials
+    kinds: dict[str, int] = {}
+    for f in files:
+        kinds[{"excel": "Excel", "csv": "CSV", "pdf": "PDF", "word": "Word", "html": "HTML"}.get(f.kind, f.kind)] = \
+            kinds.get({"excel": "Excel", "csv": "CSV", "pdf": "PDF", "word": "Word", "html": "HTML"}.get(f.kind, f.kind), 0) + 1
+    steps = [{
+        "icon": "file-text", "label": "Profile the files",
+        "status": "complete" if files else "pending",
+        "desc": (f"{len(files)} file{'s' if len(files) != 1 else ''} ({', '.join(f'{n} {k}' for k, n in kinds.items())}): "
+                 "units, years and what each page or sheet holds." if files else "Upload the client's files first."),
+        "chips": [{"text": _short_file(f.original_name, 40)} for f in files[:4]]
+                 + ([{"text": f"+{len(files) - 4} more"}] if len(files) > 4 else []),
+    }]
+    if not ran:
+        pend = "Runs with the agent." if not running else "Running now: this fills in when the run finishes."
+        for icon_, label in [("scan-text", "Read the tables"), ("arrow-left-right", "Map lines to the FSA"),
+                             ("scale", "Convert units"), ("list-checks", "Run the checks"),
+                             ("file-check", "Fill the FSA template")]:
+            steps.append({"icon": icon_, "label": label, "status": "pending", "desc": pend, "chips": []})
+        return steps
+    rows = sum(int(t.get("rows") or 0) for t in fin.tables)
+    years = []
+    if fin.periods_actual:
+        years.append(f"actuals {fin.periods_actual[0]}–{fin.periods_actual[-1]}")
+    if fin.periods_estimate:
+        years.append(f"projections {fin.periods_estimate[0]}–{fin.periods_estimate[-1]}")
+    steps.append({"icon": "scan-text", "label": "Read the tables", "status": "complete" if fin.tables else "warn",
+                  "desc": (f"{len(fin.tables)} table{'s' if len(fin.tables) != 1 else ''}, {rows} rows"
+                           + (f"; {', '.join(years)}." if years else ".")) if fin.tables
+                          else "No financial tables with year columns were found.", "chips": []})
+    low = len(mapping_grid(state)["review"])
+    steps.append({"icon": "arrow-left-right", "label": "Map lines to the FSA", "status": "warn" if low else "complete",
+                  "desc": (f"{summary['mapped_n']} client lines mapped, {summary['mapped_pct']}% with high or medium confidence."
+                           if summary["mapped_n"] else "No lines mapped."),
+                  "chips": [{"text": f"{low} line{'s' if low != 1 else ''} to review", "href": "?step=mapping&tab=review"}] if low else []})
+    found = sorted({units.LABELS.get(t.get("unit") or "", t.get("unit") or "") for t in fin.tables if t.get("unit")})
+    unit_q = [q for q in state.questions if not q.answer and ":unit:" in q.id]
+    steps.append({"icon": "scale", "label": "Convert units", "status": "warn" if unit_q else "complete",
+                  "desc": ("A table has no unit caption: answer the question above. " if unit_q else "")
+                          + (f"Read in {', '.join(found)}; written in {base_label}." if found else f"Written in {base_label}."),
+                  "chips": []})
+    nf, npass = len(checks["failed"]), len(checks["passed"])
+    steps.append({"icon": "list-checks", "label": "Run the checks", "status": "warn" if nf else "complete",
+                  "desc": f"{npass} passed, {nf} failed ({checks['n_checks']} individual checks).", "chips": []})
+    if state.output_workbook:
+        r = state.output_report or {}
+        draft = qs["blocking"] > 0
+        steps.append({"icon": "file-check", "label": "Fill the FSA template", "status": "warn" if draft else "complete",
+                      "desc": (r.get("summary") or "The FSA workbook was written.")
+                              + (" It stays a draft until the blocking item above is settled." if draft else ""),
+                      "chips": []})
+    else:
+        steps.append({"icon": "file-check", "label": "Fill the FSA template",
+                      "status": "error" if de and de.status == "error" else "pending",
+                      "desc": "No workbook was written." if de and de.status in ("error", "blocked") else "Runs with the agent.",
+                      "chips": []})
+    return steps
+
+
+def cell_refs(state: DealState) -> dict:
+    """(fsa id, period) -> "sheet!cell" in the output workbook, for "show in the sheet" buttons."""
+    from app.sheet import open_workbook
+    wb = open_workbook(state)
+    return wb.refs if wb else {}
 
 
 def workspace_context(state: DealState) -> dict:
     from app.evidence import doc_counts
-    open_q = [q for q in state.questions if not q.answer]
+    found = issues.build(state)
+    qs = waiting(state, found)
+    open_q = qs["questions"]
     board = agent_board(state)
     g = view_globals(state)
+    base_label = units.LABELS.get(state.deal.base_unit, state.deal.base_unit)
+    running = runner.is_running(state.deal.id)
+    summary = summary_view(state, board, open_q)
+    checks = check_groups(state, base_label)
+    grid = mapping_grid(state)
+    de = state.agents.get("data_entry")
     return {
         **g,
+        "steps": STEPS, "qs": qs, "checks": checks,
+        "has_run": bool(de and de.last_run),
+        "run_steps": run_steps(state, running, summary, checks, qs, base_label),
+        "grid": grid, "review": {"review": grid["review"], "unit": base_label},
         "doc_counts": doc_counts(state),
-        "question_links": _question_links(state),
-        "check_links": _check_links(state, g["file_names"]),
-        "mappings_unused": sum(1 for m in state.mapping_log if not m.fsa_id or m.fsa_id in ("unmapped", "ignore")),
-        "summary": summary_view(state, board, open_q),
+        "summary": summary,
+        "issues_open": qs["issues"], "issues_accepted": [i for i in found if i.accepted],
+        "not_final": not_final(state, found),
         "agent_titles": {a["name"]: a["title"] for a in board},
-        "state": state, "deal": state.deal, "running": runner.is_running(state.deal.id),
+        "state": state, "deal": state.deal, "running": running,
         "board": board,
         "open_questions": sorted(open_q, key=lambda q: (not q.blocking, q.agent)),
-        "answered_questions": [q for q in state.questions if q.answer],
+        "answered_questions": [q for q in state.questions if q.answer and not q.answer.startswith(issues.ACCEPTED)],
         "line_items": fsa_line_items(),
         "fsa_labels": fsa_option_labels(state),
-        "fsa": fsa_view(state),
-        "checks_failed": [c for c in state.financials.checks if c.status == "fail"],
-        "checks_passed": sum(1 for c in state.financials.checks if c.status == "pass"),
-        "mappings_sorted": sorted(state.mapping_log, key=lambda m: ({"low": 0, "medium": 1, "high": 2}[m.confidence],
-                                                                    m.source.file, m.source.page or 0)),
-        "base_label": units.LABELS.get(state.deal.base_unit, state.deal.base_unit),
+        "base_label": base_label,
+        "cell_refs": cell_refs(state),
+        "moved_edits": [e for e in state.figure_edits if edits.moved(e) or not e.applied],
     }

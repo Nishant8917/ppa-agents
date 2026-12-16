@@ -1,81 +1,57 @@
-<section class="panel" id="mappings-panel"
-  hx-get="/deals/{{ deal.id }}/panel/mappings" hx-trigger="agents-done from:body" hx-swap="outerHTML">
-  {% if state.mapping_log %}
-  {% set low = state.mapping_log | selectattr("confidence", "equalto", "low") | list %}
-  <div class="hd">
-    <div class="filters" role="group" aria-label="Filter lines">
-      <button class="chipbtn" aria-pressed="{{ 'true' if low else 'false' }}" data-f="review">Needs review ({{ low | length }})</button>
-      <button class="chipbtn" aria-pressed="false" data-f="model">Mapped by model ({{ state.mapping_log | selectattr("method", "equalto", "llm") | list | length }})</button>
-      <button class="chipbtn" aria-pressed="false" data-f="unused">Not used ({{ mappings_unused }})</button>
-      <button class="chipbtn" aria-pressed="{{ 'false' if low else 'true' }}" data-f="all">All ({{ state.mapping_log | length }})</button>
+{# Line mapping as a sheet: client lines down, years across, the FSA line each one feeds on the right. ui.js keeps
+   the filter, the search and the scroll position when a re-run redraws it. #}
+<section id="mappings-panel"
+  hx-get="/deals/{{ deal.id }}/panel/mappings" hx-trigger="{% if running %}every 2000ms, {% endif %}agents-done from:body" hx-swap="outerHTML" hx-disinherit="*">
+  {% if grid.n %}
+  {% set nrev = grid.review | length %}
+  <section class="panel">
+    <div class="panel-hd">
+      <div class="filters" role="group" aria-label="Filter lines">
+        {% if nrev %}<button class="chipbtn" type="button" aria-pressed="false" data-f="review">To review ({{ nrev }})</button>{% endif %}
+        <button class="chipbtn" type="button" aria-pressed="true" data-f="all">All lines ({{ grid.n }})</button>
+        <button class="chipbtn" type="button" aria-pressed="false" data-f="unused">Not in the FSA ({{ grid.n_unused }})</button>
+        {% if grid.n_decided %}<button class="chipbtn" type="button" aria-pressed="false" data-f="decided">Decided by you ({{ grid.n_decided }})</button>{% endif %}
+      </div>
+      <label class="search">{{ icon("search") }}<input type="search" placeholder="Search lines" id="map-q" aria-label="Search lines"></label>
     </div>
-    <span class="sp"></span>
-    <input type="search" placeholder="Search lines…" oninput="mapFilter()" id="map-q" style="width:220px">
-  </div>
-  <div class="scroll" style="max-height:640px">
-  <table class="map-table">
-    <thead><tr><th>Client line</th><th>Source</th><th style="width:30%">GT FSA line</th><th>How</th><th>Confidence</th><th></th></tr></thead>
-    <tbody>
-    {% for m in mappings_sorted %}
-      {% set unused = not m.fsa_id or m.fsa_id in ("unmapped", "ignore") %}
-      <tr data-conf="{{ m.confidence }}" data-method="{{ m.method }}" data-unused="{{ 1 if unused else 0 }}"
-          data-text="{{ (m.source_label ~ ' ' ~ m.source.file ~ ' ' ~ (m.fsa_id or '')) | lower }}">
-        <td><b style="font-weight:600">{{ m.source_label }}</b>
-          {% if m.reasoning %}<div class="why">{{ m.reasoning }}</div>{% endif %}</td>
-        <td><a class="src" href="/deals/{{ deal.id }}/docs/{{ (file_names.get(m.source.file) or m.source.file) | q }}?focus={{ m.id | q }}">
-          <span class="ext {{ 'pdf' if m.source.page else 'excel' }}">{{ 'pdf' if m.source.page else 'xls' }}</span>
-          <span>{{ m.source.file | truncate(34, True, '…') }}<br><span class="muted">{% if m.source.sheet %}{{ m.source.sheet }} › {{ m.source.cell }}{% elif m.source.page %}page {{ m.source.page }}{% endif %}</span></span></a>
-          {% if m.sample %}<div class="why mono">{{ m.sample }}</div>{% endif %}</td>
-        <td>
-          <select name="fsa_id" class="fsa-pick" data-v="{{ m.fsa_id or 'unmapped' }}"
-                  hx-post="/deals/{{ deal.id }}/mappings/{{ m.id | q }}" hx-target="#mappings-panel" hx-swap="outerHTML">
-            <option value="{{ m.fsa_id or 'unmapped' }}" selected>{{ fsa_labels.get(m.fsa_id or 'unmapped', m.fsa_id) }}</option>
-          </select>
-        </td>
-        <td class="small nowrap">{{ METHOD_LABEL.get(m.method, m.method) }}</td>
-        <td><span class="pill {{ m.confidence }}">{{ m.confidence }}</span></td>
-        <td><button class="btn small" hx-get="/deals/{{ deal.id }}/evidence/mapping?mid={{ m.id | q }}" hx-target="#drawer-body">Evidence</button></td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  <template id="fsa-options">
-    <option value="unmapped">— Not an input (total / unmapped) —</option>
-    <option value="ignore">Ignore this line</option>
-    {% for stmt, title in [("pnl", "P&L"), ("bs", "Balance sheet")] %}
-    <optgroup label="{{ title }}">
-    {% for li in line_items if li.statement == stmt %}<option value="{{ li.id }}">{{ fsa_labels[li.id] }}</option>{% endfor %}
-    </optgroup>
-    {% endfor %}
-  </template>
-  <script>
-    // one shared option list: a row's dropdown is filled the first time it is opened
-    document.querySelectorAll("#mappings-panel .fsa-pick").forEach(sel => {
-      const fill = () => {
-        if (sel.dataset.filled) return;
-        sel.dataset.filled = 1;
-        sel.innerHTML = document.getElementById("fsa-options").innerHTML;
-        sel.value = sel.dataset.v;
-      };
-      ["mousedown", "focus", "keydown", "touchstart"].forEach(ev => sel.addEventListener(ev, fill));
-    });
-    function mapFilter() {
-      const p = document.querySelector("#mappings-panel .chipbtn[aria-pressed=true]");
-      const f = p ? p.dataset.f : "all", q = (document.getElementById("map-q").value || "").toLowerCase();
-      document.querySelectorAll("#mappings-panel tbody tr").forEach(tr => {
-        const ok = f === "all" || (f === "review" && tr.dataset.conf === "low") ||
-                   (f === "model" && tr.dataset.method === "llm") || (f === "unused" && tr.dataset.unused === "1");
-        tr.hidden = !(ok && (!q || tr.dataset.text.includes(q)));
-      });
-    }
-    document.querySelectorAll("#mappings-panel .chipbtn").forEach(b => b.addEventListener("click", () => {
-      document.querySelectorAll("#mappings-panel .chipbtn").forEach(x => x.setAttribute("aria-pressed", x === b));
-      mapFilter();
-    }));
-    mapFilter();
-  </script>
+    <div class="mapgrid {{ 'stale' if running }}" id="mapgrid" tabindex="0" aria-label="Client lines and the FSA lines they feed">
+    <table>
+      <thead><tr><th class="rn"></th><th class="ln">Client line<span>{{ base_label }}</span></th>
+        {% for p in grid.periods %}<th class="yr">{{ p }}</th>{% endfor %}<th class="to">{{ icon("arrow-right") }}FSA line</th></tr></thead>
+      {% for s in grid.sections %}
+      <tbody class="sec"><tr><td class="rn"></td><td class="ln">{{ s.title }}</td><td colspan="{{ grid.periods | length + 1 }}"></td></tr></tbody>
+      {% for g in s.groups %}
+      <tbody class="grp {{ 'many' if g.sums }} {{ 'off' if s.key == 'unused' }}">
+        {% for r in g.rows %}
+        <tr data-line data-review="{{ 1 if r.unsure else 0 }}" data-unused="{{ 1 if s.key == 'unused' else 0 }}" data-decided="{{ 1 if r.decided else 0 }}" data-text="{{ r.text }}" class="{{ 'unsure' if r.unsure }}">
+          <td class="rn">{{ r.n }}</td>
+          <td class="ln"><div class="lnrow"><span class="nm" title="{{ r.label }}{% if r.heading %} ({{ r.heading }}){% endif %}">{{ r.label }}</span>
+            {% for x in r.sources %}<button class="srcicon" type="button" title="{{ x.tip }}" aria-label="Show {{ r.label }} in {{ x.file }}"
+              hx-get="/deals/{{ deal.id }}/evidence/mapping?mid={{ x.mid | q }}" hx-target="#drawer-body">{{ icon("file-text" if x.pdf else "file-spreadsheet") }}</button>{% endfor %}</div>
+            {% if r.unsure %}<p class="why">{{ (r.why or "The agent was unsure which FSA line this belongs to.") | fsa_words }}</p>{% endif %}</td>
+          {% for v in r["values"] %}<td class="am">{{ v | num(1) if v is not none }}</td>{% endfor %}
+          <td class="to">{% if r.m %}
+            <form class="maprow" hx-post="/deals/{{ deal.id }}/mappings/{{ r.m.id | q }}" hx-trigger="change, submit" hx-target="#mappings-panel" hx-swap="outerHTML"
+                  title="{{ r.how }}{% if r.conf %}, {{ r.conf }} confidence{% endif %}{% if r.why %}. {{ r.why | fsa_words }}{% endif %}">
+              <select name="fsa_id" data-select data-options="#fsa-options" data-v="{{ r.fid }}" aria-label="FSA line for {{ r.label }}" {% if running %}disabled{% endif %}>
+                <option value="{{ r.fid }}" selected>{{ fsa_labels.get(r.fid, r.fid) }}</option></select>
+              {% if r.unsure %}<button class="btn small primary" type="submit" {% if running %}disabled{% endif %}>{{ icon("check") }}Confirm</button>{% endif %}
+            </form>{% else %}<span class="muted">{{ "From your change in the sheet" if r.role == "adjustment" }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+        {% if g.sums %}<tr class="sum"><td class="rn"></td><td class="ln">{{ g.rows | length }} lines add up</td>
+          {% for v in g.sums %}<td class="am">{{ v | num(1) if v is not none }}</td>{% endfor %}
+          <td class="to">{{ g.label }}</td></tr>{% endif %}
+      </tbody>
+      {% endfor %}{% endfor %}
+      <tbody class="none" hidden><tr><td class="rn"></td><td class="ln" colspan="{{ grid.periods | length + 2 }}">No line matches.</td></tr></tbody>
+    </table>
+    </div>
+    <p class="gridnote">{{ "Updating: the agent is running." if running else "Same lines and figures as Master Data. Change an FSA line and the workbook is rebuilt." }}</p>
+  </section>
+  {% include "partials/fsa_options.html" %}
   {% else %}
-  <div class="bd"><p class="empty">No mappings yet. They appear here after the Data Entry agent runs.</p></div>
+  <section class="panel"><div class="empty-state">{{ icon("arrow-left-right") }}<strong>No mappings yet</strong>
+    <span>They appear here after the Data Entry agent runs.</span></div></section>
   {% endif %}
 </section>

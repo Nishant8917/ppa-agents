@@ -35,7 +35,7 @@ from typing import Any, Callable, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
-from ppa.config import setting
+from ppa.config import file_setting, setting
 
 Role = Literal["mapping", "judgement"]
 
@@ -259,6 +259,9 @@ class ClaudeCodeProvider:
             val = setting(key)
             if val:
                 env[env_key] = val
+        key = file_setting("ANTHROPIC_API_KEY")      # a key in local/.env beats a stale one in the shell profile
+        if key:
+            env["ANTHROPIC_API_KEY"] = key
         t0 = time.monotonic()
         try:
             proc = subprocess.run(args, input=prompt, capture_output=True, text=True, encoding="utf-8",

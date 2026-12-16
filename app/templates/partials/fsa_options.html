@@ -1,0 +1,7 @@
+<template id="fsa-options">
+  <option value="unmapped" data-group="Other">{{ fsa_labels["unmapped"] }}</option>
+  <option value="ignore" data-group="Other">Ignore this line</option>
+  {% for stmt, title in [("pnl", "P&L"), ("bs", "Balance sheet")] %}
+  {% for li in line_items if li.statement == stmt %}<option value="{{ li.id }}" data-group="{{ title }}">{{ fsa_labels[li.id] }}</option>{% endfor %}
+  {% endfor %}
+</template>

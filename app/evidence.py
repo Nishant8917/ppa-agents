@@ -460,6 +460,36 @@ def cell_evidence(state: DealState, fid: str, period: str) -> Evidence:
     return ev
 
 
+def total_evidence(state: DealState, key: str, period: str) -> dict:
+    """The client's own reported total behind a failed check, shown on the document: the exact cell or line for
+    that year. `key` is "sub:<FSA total>" or "src:<client total row>"."""
+    from ppa.state import issues
+    checks = {c.period: c for c in state.financials.checks if c.period and c.id == f"{key}:{c.period}"}
+    c = checks.get(period)
+    if c is None:
+        raise KeyError(key)
+    src = key.startswith("src:")
+    fid = None if src else key.split(":", 1)[1]
+    ref = issues.client_ref(c)
+    row = next((m for m in state.mapping_log if src and m.id == key[4:]), None)
+    if ref is None and row is not None:                      # run before the year's cell was recorded: the row
+        ref = row.source
+    sv = None
+    if ref is not None:
+        loc = loc_of(ref, key[4:] if src else None)
+        marks = marks_for(state, loc.file)
+        label = row.source_label if row else fsa_label(fid).replace(" (total: check only)", "")
+        marks.append(Mark(loc, fid, label, period, c.actual if src else c.expected))
+        sv = source_view(state, loc, {loc.file: marks}, period=period)
+        sv.loc.quote = None
+    return {"key": key, "fid": fid, "period": period, "source": sv, "unit": "the file's unit" if src else
+            units.LABELS.get(state.financials.unit or "", state.financials.unit or ""),
+            "label": row.source_label if row else (fsa_label(fid).replace(" (total: check only)", "") if fid else "Client total"),
+            "client": c.actual if src else c.expected, "lines": c.expected if src else c.actual,
+            "gap": (c.actual or 0) - (c.expected or 0) if not src else (c.expected or 0) - (c.actual or 0),
+            "years": [(p, x.status) for p, x in sorted(checks.items())]}
+
+
 def mapping_evidence(state: DealState, mid: str):
     m = next((m for m in state.mapping_log if m.id == mid), None)
     if m is None:

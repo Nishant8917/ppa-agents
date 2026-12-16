@@ -1,94 +1,51 @@
 {% extends "base.html" %}
 {% block title %}{{ deal.name }} · PPA Workbench{% endblock %}
-{% block crumb %}<span class="crumb"><a href="/">Deals</a> / {{ deal.name }}</span>{% endblock %}
+{% block body_class %}{% if step == "workspace" %}fit{% endif %}{% endblock %}
 {% block nav %}<a href="/">Deals</a><a href="/deals/{{ deal.id }}/docs">Documents</a><a href="/deals/{{ deal.id }}/log">Run log</a>{% endblock %}
-{% block bar %}
-<section class="dealbar"><div class="wrap">
-  <div>
-    <h1>{{ deal.name }}</h1>
-    <div class="facts">
-      {% if deal.target %}<span class="fact"><b>Target</b>{{ deal.target }}</span>{% endif %}
-      {% if deal.acquirer %}<span class="fact"><b>Acquirer</b>{{ deal.acquirer }}</span>{% endif %}
-      <span class="fact"><b>Standard</b>{{ {"INDAS103": "Ind AS 103", "IFRS3": "IFRS 3", "ASC805": "ASC 805"}.get(deal.standard, deal.standard) }}</span>
-      <span class="fact"><b>FSA unit</b>{{ base_label }}</span>
-      {% if deal.valuation_date %}<span class="fact"><b>Valuation date</b>{{ deal.valuation_date }}</span>{% endif %}
-    </div>
-  </div>
-  <span class="sp"></span>
-  <div class="actions">
-    <form hx-post="/deals/{{ deal.id }}/run" hx-target="#agents-panel" hx-swap="outerHTML">
-      <button class="btn primary" type="submit" {% if running %}disabled{% endif %}>▶&nbsp; Run Data Entry</button>
-    </form>
-    {% if state.output_workbook %}<a class="btn" href="/deals/{{ deal.id }}/download">⬇&nbsp; Download workbook</a>{% endif %}
-  </div>
-</div></section>
-{% endblock %}
 {% block content %}
-<div class="wrap">
-<div class="ws">
-  {% include "partials/summary.html" %}
-  <div>
-    <section class="block" id="documents">
-      <div class="block-hd"><span class="n">1</span><h2>Documents</h2>
-        <span class="sp"></span><a class="btn small" href="/deals/{{ deal.id }}/docs">Open document viewer →</a>
-        <p>The client's financial statements, notes and plan. Each file is profiled: units, years and what each sheet holds.</p></div>
-      {% include "partials/files.html" %}
-    </section>
+<section class="deal-hd">
+  <div class="deal-row">
+    <div class="deal-id">
+      <div class="crumb"><a href="/">Deals</a><span>/</span></div>
+      <h1>{{ deal.name }}</h1>
+      <div class="meta">
+        {% if deal.target and deal.target != deal.name %}<span>Target<strong>{{ deal.target }}</strong></span>{% endif %}
+        {% if deal.acquirer %}<span>Acquirer<strong>{{ deal.acquirer }}</strong></span>{% endif %}
+        <span>Standard<strong>{{ {"INDAS103": "Ind AS 103", "IFRS3": "IFRS 3", "ASC805": "ASC 805"}.get(deal.standard, deal.standard) }}</strong></span>
+        <span>FSA unit<strong>{{ base_label }}</strong></span>
+        {% if deal.valuation_date %}<span>Valuation date<strong>{{ deal.valuation_date }}</strong></span>{% endif %}
+      </div>
+    </div>
+    {% include "partials/dealbar.html" %}
+  </div>
+</section>
+{% include "partials/summary.html" %}
 
-    <section class="block" id="run">
-      <div class="block-hd"><span class="n">2</span><h2>Agent run</h2>
-        <p>The Data Entry agent reads every line, maps it to GT's FSA and builds the workbook.</p></div>
-      {% include "partials/agents.html" %}
-    </section>
-
-    <section class="block" id="questions">
-      <div class="block-hd"><span class="n">3</span><h2>Questions for you</h2>
-        <p>Raised when the agent is unsure. Each answer is saved and the agent re-runs with it.</p></div>
-      {% include "partials/questions.html" %}
-    </section>
-
-    <section class="block" id="statements">
-      <div class="block-hd"><span class="n">4</span><h2>Financial statements</h2>
-        <p>GT's FSA P&amp;L and balance sheet as the workbook computes them. Click any figure to see its evidence.</p></div>
-      {% include "partials/fsa.html" %}
-    </section>
-
-    <section class="block" id="mapping">
-      <div class="block-hd"><span class="n">5</span><h2>Line mapping</h2>
-        <p>Every client line and the GT FSA line it feeds. Change a mapping and the agent re-runs.</p></div>
-      {% include "partials/mappings.html" %}
-    </section>
-
-    <section class="block" id="checks">
-      <div class="block-hd"><span class="n">6</span><h2>Checks</h2>
-        <p>Accounting identities and source totals, recomputed in Python.</p></div>
-      {% include "partials/checks.html" %}
-    </section>
-
-    <section class="block" id="output">
-      <div class="block-hd"><span class="n">7</span><h2>Output workbook</h2>
-        <p>GT's template, unchanged except its input cells, which link to a Master Data sheet.</p></div>
-      {% include "partials/workbook.html" %}
+{% if step == "documents" %}
+  <div class="block-hd"><div><h2>Documents</h2>
+    <p>The client's statements, notes and plan. Each file is profiled: units, years and what each sheet holds.</p></div>
+    {% if state.files %}<a class="btn" href="/deals/{{ deal.id }}/docs">Open document viewer</a>{% endif %}</div>
+  {% include "partials/files.html" %}
+{% elif step == "mapping" %}
+  <div class="block-hd"><div><h2>Line mapping</h2>
+    <p>Which FSA line each client line feeds. You can also change a line from its cell in the workspace.</p></div></div>
+  {% include "partials/mappings.html" %}
+  {% include "partials/note_splits.html" %}
+{% else %}
+  <div class="split-ws" id="split" data-deal="{{ deal.id }}">
+    <aside class="ap" aria-label="Agent panel">
+      <div id="cell-card" class="cell-slot"></div>
+      {% include "partials/agent_panel.html" %}
+    </aside>
+    <section class="sheet" id="sheet" aria-label="Output workbook" data-goto-first="{{ goto }}"
+      hx-get="/deals/{{ deal.id }}/sheet" hx-trigger="load, agents-done from:body, workbook-changed from:body" hx-vals='js:{name: sheetName()}' hx-swap="innerHTML" hx-disinherit="*">
+      <div class="empty-state">{{ icon("loader-circle", "spin") }}<span>Opening the workbook (FSA-PL, FSA -BS, Master Data)</span></div>
     </section>
   </div>
-</div>
-</div>
+  {% include "partials/fsa_options.html" %}
+{% endif %}
 {% endblock %}
-{% block mainclass %}ws-main-wrap{% endblock %}
 {% block drawer %}
 {% include "partials/drawer.html" %}
 {% if open_ev %}<div hx-get="{{ open_ev }}" hx-trigger="load" hx-target="#drawer-body" hidden></div>{% endif %}
-<script>
-  // step navigation: highlight the section in view
-  (function () {
-    let current = "documents";
-    const mark = () => document.querySelectorAll(".stepnav a[href^='#']")      // the nav is re-rendered while a run is live
-      .forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + current));
-    const obs = new IntersectionObserver(entries => {
-      entries.forEach(en => { if (en.isIntersecting) { current = en.target.id; mark(); } });
-    }, { rootMargin: "-160px 0px -60% 0px" });
-    document.body.addEventListener("htmx:afterSettle", mark);
-    document.querySelectorAll("section.block").forEach(s => obs.observe(s));
-  })();
-</script>
 {% endblock %}

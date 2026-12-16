@@ -1,0 +1,10 @@
+{% set splits = state.financials.note_splits %}
+{% if splits and fsa %}
+<section class="panel note-splits">
+  <div class="panel-hd"><div><h3>Note breakdowns</h3>
+    <p class="muted">A face line is replaced by its note lines only in years where they add up to it (checked in code). Greyed years kept the face amount.</p></div></div>
+  <div class="panel-bd stack">
+{% include "partials/note_split_list.html" %}
+  </div>
+</section>
+{% endif %}

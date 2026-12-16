@@ -16,10 +16,11 @@ from functools import lru_cache
 from ppa import config
 from ppa.intake import fsa
 from ppa.intake.tables import SourceTable
-from ppa.state.models import CheckResult
+from ppa.state.models import CheckResult, SourceRef
 
 TOTAL_LABEL = re.compile(r"^\s*(total|sub[\s-]?total)\b", re.I)
-RESULT_LABEL = re.compile(r"^\s*(profit|loss|net profit|ebitda|ebit|pbt|pat|earnings|gross profit|operating profit)\b", re.I)
+# a statement's own numbering may come first: "3 Profit before tax", "(iv) Profit for the year"
+RESULT_LABEL = re.compile(r"^\s*(?:\(?(?:\d{1,2}|[a-z]|[ivx]{1,4})[).]?\s+)?(profit|loss|net profit|ebitda|ebit|pbt|pat|earnings|gross profit|operating profit)\b", re.I)
 
 
 @lru_cache(maxsize=1)
@@ -71,6 +72,7 @@ def source_arithmetic(table: SourceTable, abs_tol: float) -> list[CheckResult]:
                         out.append(CheckResult(
                             id=f"src:{row.key}:{period}", name="Client total adds up",
                             period=period, status="fail", expected=s, actual=total, diff=total - s,
+                            source=SourceRef(file=table.file, sheet=table.sheet, page=table.page, cell=row.cells.get(period)),
                             message=(f"In {table.where}, '{row.label}' for {period} is {fmt(total)} but the "
                                      f"{len(block)} lines above it sum to {fmt(s)} (difference {fmt(total - s)}, "
                                      f"source units).")))

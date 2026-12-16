@@ -1,75 +1,68 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="hero">
-  <div class="eyebrow">Valuations · PPA automation</div>
-  <h1>From the client's files to GT's FSA workbook, with evidence for every figure</h1>
-  <p>Upload what the client sent. The Data Entry agent reads every line, maps it to GT's FSA and fills the
-     template. Click any number to see the exact cell or PDF line it came from.</p>
+<div class="page-hd">
+  <h1>Deals <span class="count">{{ deals | length }}</span></h1>
+  <button class="btn primary" type="button" onclick="document.getElementById('new-deal').showModal()">{{ icon("plus") }}New deal</button>
+</div>
+
+<section class="panel">
+  {% if deals %}
+  <table class="tbl deals">
+    <thead><tr><th>Deal</th><th>Standard</th><th>FSA unit</th><th class="r">Documents</th><th>Status</th><th>Questions</th><th>Created</th><th></th></tr></thead>
+    <tbody>
+    {% for d in deals %}
+      <tr class="rowlink" onclick="if (!event.target.closest('a')) location.href='/deals/{{ d.id }}'">
+        <td><a class="entity" href="/deals/{{ d.id }}"><span class="fileic">{{ icon("briefcase") }}</span>
+          <span><strong>{{ d.name }}</strong>{% if d.target %}<small>{{ d.target }}</small>{% endif %}</span></a></td>
+        <td>{{ {"INDAS103": "Ind AS 103", "IFRS3": "IFRS 3", "ASC805": "ASC 805"}.get(d.standard, d.standard) }}</td>
+        <td>{{ UNIT_LABELS.get(d.base_unit, d.base_unit) }}</td>
+        <td class="r num">{{ d.files }}</td>
+        <td><span class="badge dot {{ STATUS_TONE.get(d.status, 'neutral') }}">{{ STATUS_LABEL.get(d.status, d.status) }}</span></td>
+        <td>{% if d.open_q %}<span class="badge amber">{{ d.open_q }} open</span>{% else %}<span class="muted">None</span>{% endif %}</td>
+        <td class="muted nowrap">{{ d.created[:10] }}</td>
+        <td class="r">{{ icon("chevron-right", "muted") }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty-state">
+    {{ icon("briefcase") }}
+    <strong>No deals yet</strong>
+    <span>Create a deal, then upload the client's files inside it.</span>
+    <button class="btn primary" type="button" onclick="document.getElementById('new-deal').showModal()">{{ icon("plus") }}New deal</button>
+  </div>
+  {% endif %}
 </section>
-<div class="flow">
-  <div><b>1 · Documents</b><span>Financial statements, notes, business plan: Excel, CSV or PDF</span></div>
-  <div><b>2 · Agent run</b><span>Every line read and mapped to GT's FSA line items</span></div>
-  <div><b>3 · Verify</b><span>Each figure linked to its source, highlighted on the page</span></div>
-  <div><b>4 · Workbook</b><span>GT's template with a Master Data sheet behind every input</span></div>
-</div>
 
-<div class="two-col" style="margin-top:28px">
-  <section>
-    <div class="page-hd" style="margin-top:0"><div><h2>Deals</h2><p class="sub">{{ deals | length }} on this machine</p></div></div>
-    <div class="panel">
-      {% if deals %}
-      <table class="deals">
-        <thead><tr><th>Deal</th><th>Standard</th><th>Unit</th><th>Documents</th><th>Status</th><th>Questions</th><th>Created</th><th></th></tr></thead>
-        <tbody>
-        {% for d in deals %}
-          <tr class="rowlink" onclick="if (!event.target.closest('a')) location.href='/deals/{{ d.id }}'">
-            <td class="name"><a href="/deals/{{ d.id }}">{{ d.name }}</a>
-              {% if d.target %}<div class="muted small">Target: {{ d.target }}</div>{% endif %}</td>
-            <td><span class="pill brand">{{ {"INDAS103": "Ind AS 103", "IFRS3": "IFRS 3", "ASC805": "ASC 805"}.get(d.standard, d.standard) }}</span></td>
-            <td class="small">{{ UNIT_LABELS.get(d.base_unit, d.base_unit) }}</td>
-            <td>{{ d.files }}</td>
-            <td><span class="pill {{ d.status }}"><span class="dot {{ d.status }}"></span>{{ STATUS_LABEL.get(d.status, d.status) }}</span></td>
-            <td>{% if d.open_q %}<span class="pill low">{{ d.open_q }} open</span>{% else %}<span class="muted">—</span>{% endif %}</td>
-            <td class="small muted nowrap">{{ d.created[:10] }}</td>
-            <td><a class="btn small primary" href="/deals/{{ d.id }}">Open →</a></td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
-      {% else %}
-      <div class="bd"><p class="empty">No deals yet. Create one on the right, then upload the case files inside it.</p></div>
-      {% endif %}
+<dialog class="dialog" id="new-deal" aria-label="New deal">
+  <form method="post" action="/deals">
+    <div class="dialog-hd"><h2>New deal</h2>
+      <button class="iconbtn" type="button" aria-label="Close" onclick="this.closest('dialog').close()">{{ icon("x") }}</button></div>
+    <div class="dialog-bd">
+      <label class="field"><span>Deal name</span><input type="text" name="name" required placeholder="Project Falcon">
+        <small>Shown on the deals list. Only the name is required.</small></label>
+      <div class="row2">
+        <label class="field"><span>Target company</span><input type="text" name="target" placeholder="Company being acquired"></label>
+        <label class="field"><span>Acquirer</span><input type="text" name="acquirer" placeholder="Buyer"></label>
+      </div>
+      <div class="row2">
+        <label class="field"><span>FSA unit</span>
+          <select name="base_unit" data-select>
+            <option value="INR_mn">₹ million</option><option value="INR_crore">₹ crore</option>
+            <option value="INR_lakh">₹ lakh</option><option value="USD_mn">USD million</option>
+          </select></label>
+        <label class="field"><span>Currency</span><input type="text" name="currency" value="INR"></label>
+      </div>
+      <div class="row2">
+        <label class="field"><span>Valuation date</span><input type="date" name="valuation_date"></label>
+      </div>
+      <small class="muted">Client files in other units are converted to the FSA unit.</small>
     </div>
-  </section>
-
-  <section class="panel" id="new-deal">
-    <div class="hd"><h3>New deal</h3><span class="muted small">Only the name is required</span></div>
-    <div class="bd">
-      <form method="post" action="/deals" class="form-grid">
-        <label class="field">Deal name *<input type="text" name="name" required placeholder="e.g. Project Falcon">
-          <span class="hint">Shown on the deals list.</span></label>
-        <label class="field">Target company<input type="text" name="target" placeholder="Company being acquired">
-          <span class="hint">Printed at the top of the FSA sheets.</span></label>
-        <label class="field">Acquirer<input type="text" name="acquirer" placeholder="Buyer"></label>
-        <label class="field">Client code<input type="text" name="client" placeholder="e.g. falcon">
-          <span class="hint">Mapping fixes are remembered for later deals with the same code.</span></label>
-        <div class="field row2">
-          <label class="field">Standard
-            <select name="standard"><option value="INDAS103">Ind AS 103</option><option value="IFRS3">IFRS 3</option><option value="ASC805">ASC 805</option></select></label>
-          <label class="field">Currency<input type="text" name="currency" value="INR"></label>
-        </div>
-        <div class="field row2">
-          <label class="field">FSA unit
-            <select name="base_unit">
-              <option value="INR_mn">₹ million</option><option value="INR_crore">₹ crore</option>
-              <option value="INR_lakh">₹ lakh</option><option value="USD_mn">USD million</option>
-            </select></label>
-          <label class="field">Valuation date<input type="date" name="valuation_date"></label>
-        </div>
-        <span class="hint muted small">Client files in other units are converted to the FSA unit.</span>
-        <div><button class="btn primary" type="submit">Create deal</button></div>
-      </form>
+    <div class="dialog-ft">
+      <button class="btn quiet" type="button" onclick="this.closest('dialog').close()">Cancel</button>
+      <button class="btn primary" type="submit">Create deal</button>
     </div>
-  </section>
-</div>
+  </form>
+</dialog>
 {% endblock %}

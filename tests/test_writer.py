@@ -37,7 +37,8 @@ def test_generated_workbook_has_formulas_values_and_sources(filled_state):
     pl_rows = {pl.cell(row=r, column=2).value: r for r in range(1, pl.max_row + 1)}
     assert pl.cell(row=10, column=3).value.startswith("FY 20")
     assert linked_value(wb, "FSA-PL", f"C{pl_rows['Employee Benefits Expense']}") > 0   # GT adds expenses as positives
-    assert wb.sheetnames == ["FSA-PL", "FSA -BS", "Master Data"]
+    assert wb.sheetnames[:5] == ["FSA-PL", "FSA -BS", "Master Data", "Link Check", "Client Files"]
+    assert all(n.startswith("C") for n in wb.sheetnames[5:]) and len(wb.sheetnames) > 5      # the client's own files
 
 
 def test_template_mode_never_overwrites_formulas(filled_state, tmp_path):

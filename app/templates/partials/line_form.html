@@ -1,0 +1,7 @@
+{# expects: m (MappingDecision), deal, fsa_labels, running. Confirms or changes one client line's FSA line. #}
+<form class="lineform" hx-post="/deals/{{ deal.id }}/mappings/{{ m.id | q }}" hx-vals='{"view": "panel"}' hx-target="#agent-panel" hx-swap="outerHTML">
+  <select name="fsa_id" data-select data-options="#fsa-options" data-v="{{ m.fsa_id or 'unmapped' }}" aria-label="FSA line for {{ m.source_label }}">
+    <option value="{{ m.fsa_id or 'unmapped' }}" selected>{{ fsa_labels.get(m.fsa_id or 'unmapped', m.fsa_id) }}</option>
+  </select>
+  <button class="btn small {% if m.confidence == 'low' and m.method != 'user' %}primary{% endif %}" type="submit" data-confirm {% if running %}disabled{% endif %}>{{ icon("check") }}<span>{{ "Confirm" if m.confidence == "low" and m.method != "user" else "Change" }}</span></button>
+</form>

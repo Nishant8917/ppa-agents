@@ -1,0 +1,61 @@
+{# expects: i (ppa.state.issues.Issue). One problem behind one or more failed checks: the gap, the client's own
+   figure, a suggested fix where there is evidence, and accepting the gap with a reason. #}
+{% macro evidence(key, g, text) %}<button class="linkish" type="button" title="Show the client's own figure in its document"
+  hx-get="/deals/{{ deal.id }}/evidence/total?key={{ key | q }}&period={{ g.period | q }}" hx-target="#drawer-body">{{ text }}</button>{% endmacro %}
+{% macro fixbox(f, part) %}
+<form class="fixbox" hx-post="/deals/{{ deal.id }}/issues/fix" hx-swap="none">
+  <strong>Suggested fix</strong><p>{{ f.text }}</p>
+  <input type="hidden" name="key" value="{{ i.key }}"><input type="hidden" name="part" value="{{ part }}"><input type="hidden" name="sig" value="{{ f.sig }}">
+  <div class="fixrow">
+  {% if f.fits %}<select name="fsa_id" data-select aria-label="FSA line for {{ f.row }}">{% if f.fits | length > 1 %}<option value="">Choose the FSA line</option>{% endif %}
+    {% for x in f.fits %}<option value="{{ x }}">{{ fsa_labels.get(x, x) }}</option>{% endfor %}</select>{% endif %}
+  <button class="btn small primary" type="submit">{{ icon("check") }}<span>{{ f.button }}</span></button></div>
+</form>
+{% endmacro %}
+<details class="acard {{ 'bad' if i.kind != 'years' }}" data-card="c:{{ i.key }}" {% if i.blocking %}open{% endif %}>
+  <summary>{{ icon("chevron-right", "chev") }}<span>{{ i.title }}</span>{% if i.blocking %}<span class="badge rose">Blocks final</span>{% endif %}</summary>
+  <div class="acard-bd">
+    {% if i.lapsed %}<p class="cc-why">{{ icon("triangle-alert", "amber") }}You accepted this before, but the gap has changed since.</p>{% endif %}
+    {% if i.kind == "years" %}<p>{{ i.message }}</p>
+    {% else %}
+    {% if i.where %}<p class="muted">{{ i.where }}</p>{% endif %}
+    <table class="cc-tbl"><thead><tr><th>{{ i.unit }}</th>
+      {% if i.kind == "balance" %}<th class="r">Assets</th><th class="r">Equity + liab.</th>{% elif i.kind == "client_total" %}<th class="r">Printed total</th><th class="r">Its lines</th>{% else %}<th class="r">Client's figure</th><th class="r">Its lines</th>{% endif %}<th class="r">Gap</th></tr></thead><tbody>
+      {% for g in i.gaps %}{% set ref = cell_refs.get((i.fid, g.period)) if i.fid else none %}
+      <tr><td>{% if ref %}<button class="linkish" type="button" data-goto="{{ ref }}" title="Show in the sheet">{{ g.period }}</button>{% else %}{{ g.period }}{% endif %}</td>
+        {% if i.kind == "total" %}<td class="r">{{ evidence(i.key, g, g.expected | num(1)) }}</td><td class="r">{{ g.actual | num(1) }}</td>
+        {% elif i.kind == "client_total" %}<td class="r">{{ evidence(i.key, g, g.actual | num(1)) }}</td><td class="r">{{ g.expected | num(1) }}</td>
+        {% else %}<td class="r">{{ g.actual | num(1) }}</td><td class="r">{{ g.expected | num(1) }}</td>{% endif %}
+        <td class="r bad">{{ g.diff | num(1) }}</td></tr>{% endfor %}
+    </tbody></table>
+    {% endif %}
+    {% if i.kind == "balance" and i.parts %}
+    <div class="parts">{% for p in i.parts %}
+      {% set up = p.gaps | selectattr("diff", "gt", 0) | list | length %}{% set mixed = 0 < up < p.gaps | length %}
+      <div><strong>{{ p.label }}</strong> {{ "does not match" if mixed else "is above" if up else "is below" }} the client's own total:
+        {% for g in p.gaps %}{{ evidence("sub:" ~ p.fid, g, g.period ~ (" " ~ ("+" if g.diff > 0 else "") ~ (g.diff | num(1)) if mixed else " by " ~ (g.diff | abs | num(1)))) }}{{ ", " if not loop.last }}{% endfor %}</div>{% endfor %}</div>
+    {% endif %}
+    {% for p in i.parts if p.carried %}<p class="muted">{{ p.carried | join(", ") }} {{ "is" if p.carried | length == 1 else "are" }} off for the same reason and will clear with it.</p>{% endfor %}
+
+    {% for part, f in i.fixes %}{{ fixbox(f, part) }}{% endfor %}
+    {% set open = i.parts | rejectattr("fix") | list if not i.fix else [] %}
+    {% if open %}{% set file_gap = open | rejectattr("file_gap") | list | length == 0 %}
+    <div class="fixbox plain"><strong>What to do</strong>
+      <p>{% if file_gap %}The client's own lines miss {{ "these totals" if open | length > 1 else "this total" }} by the same amount{{ "s" if open | length > 1 }}, so the mapping is not the cause. Ask the client for the missing lines.
+      {% elif open | selectattr("zero") | list %}The client's file shows a line as zero in these years, and the total is off. Ask the client for its figures.
+      {% elif open | selectattr("missing") | list %}A line looks missing from the client's file for these years. Ask the client for it.
+      {% else %}No single line explains the gap. Check the lines behind it, or ask the client.{% endif %}</p>
+      {% for p in open if p.zero %}<p>Shown as zero: <strong>{{ p.zero | join(", ") }}</strong>.</p>{% endfor %}
+      {% for p in open if p.missing %}<p>{{ p.label }}: no figures in these years, though other years have them, for <strong>{{ p.missing[:4] | join(", ") }}</strong>{% if p.missing | length > 4 %} and {{ p.missing | length - 4 }} more{% endif %}.</p>{% endfor %}
+      {% for p in open if p.unused %}<p>Client lines not used so far: {{ p.unused | join(", ") }}. <a href="?step=mapping&tab=unused">See line mapping</a></p>{% endfor %}
+    </div>{% endif %}
+    {% if i.kind == "client_total" %}<div class="fixbox plain"><strong>What to do</strong><p>The FSA is built from the lines, not from this total. Confirm with the client which one is right, or accept it.</p></div>{% endif %}
+
+    <details class="accept" {% if i.default_reason or i.lapsed %}open{% endif %}><summary>{{ icon("chevron-right", "chev") }}Accept the gap with a reason</summary>
+      <form hx-post="/deals/{{ deal.id }}/issues/accept" hx-swap="none"><input type="hidden" name="key" value="{{ i.key }}">
+        <textarea name="reason" rows="2" maxlength="300" required aria-label="Reason" placeholder="Kept in the workbook for the reviewer">{{ i.lapsed.reason if i.lapsed else i.default_reason }}</textarea>
+        <button class="btn small" type="submit">Accept</button></form></details>
+    <div class="q-actions">{% set ref = cell_refs.get((i.fid, i.gaps[0].period)) if i.fid else none %}{% if ref %}<button class="btn small" type="button" data-goto="{{ ref }}">Show in the sheet</button>{% endif %}
+      <button class="btn small quiet" type="button" data-later><span>Later</span></button></div>
+  </div>
+</details>

@@ -1,6 +1,6 @@
 {% set con = state.consideration %}
 <section class="panel" id="consideration-panel"
-  hx-get="/deals/{{ deal.id }}/panel/consideration" hx-trigger="agents-done from:body" hx-swap="outerHTML">
+  hx-get="/deals/{{ deal.id }}/panel/consideration" hx-trigger="agents-done from:body" hx-swap="outerHTML" hx-disinherit="*">
   <div class="hd"><h2>Consideration</h2>
     {% if con.source_files %}<span class="muted small">from {{ con.source_files | join(", ") }}</span>{% elif con.source_file %}<span class="muted small">from {{ con.source_file }}</span>{% endif %}</div>
   <div class="bd">

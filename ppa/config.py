@@ -57,3 +57,12 @@ def env() -> dict[str, str]:
 
 def setting(key: str, default: str | None = None) -> str | None:
     return os.environ.get(key) or env().get(key, default)
+
+
+def file_setting(key: str) -> str | None:
+    """The value written in .env or local/.env, even when the shell exports a different one."""
+    found = None
+    for p in (ROOT / ".env", LOCAL_DIR / ".env"):
+        if p.exists():
+            found = dotenv_values(p).get(key) or found
+    return found

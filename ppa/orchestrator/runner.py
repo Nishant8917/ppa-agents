@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import json
 import threading
 import traceback
 from datetime import datetime, timezone
@@ -22,7 +23,7 @@ from pydantic import BaseModel
 from ppa.agents.base import Agent, AgentResult, RunContext
 from ppa.agents.registry import active_agents
 from ppa.orchestrator.graph import paths_overlap, build_graph, downstream, readers_of, topo_order
-from ppa.state import store
+from ppa.state import edits, issues, store
 from ppa.state.models import AgentState, DealState, Question, RunEvent, now_iso
 
 
@@ -131,9 +132,16 @@ def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
         try:
             result = agent.run(state.model_copy(deep=True), ctx)
             answered_ids = {q.id for q in state.questions if q.answer}
-            _apply(state, agent, result)
-            open_blocking = [q for q in result.questions
-                             if q.blocking and not q.answer and q.id not in answered_ids]
+            if any(w.split(".")[0] == "financials" for w in agent.writes):
+                edits.strip(state)                 # the agent's output goes in clean, then the edits go back on
+                _apply(state, agent, result)
+                if state.figure_edits:
+                    edits.apply(state)
+                issues.sync(state)
+            else:
+                _apply(state, agent, result)
+            open_blocking = [q for q in state.questions if q.agent == agent.name
+                             and q.blocking and not q.answer and q.id not in answered_ids]
             st.status = "blocked" if open_blocking else "done"
             st.notes = result.notes + (
                 [f"{len(open_blocking)} blocking question(s) need an answer."] if open_blocking else [])
@@ -152,6 +160,9 @@ def _run(deal_id: str, only: set[str] | None, agents: list[Agent]) -> DealState:
     return state
 
 
+CELL_INDEX = "cells.json"          # next to output.xlsx: what each cell holds (WriteReport.index)
+
+
 def _export(state: DealState, ctx: RunContext) -> None:
     """Write the FSA workbook after every run that has something to write."""
     if not (state.financials.historicals or state.financials.projections or state.consideration.items):
@@ -160,17 +171,31 @@ def _export(state: DealState, ctx: RunContext) -> None:
         from ppa.excel.writer import export
         out = ctx.run_dir / "output.xlsx"
         report = export(state, ctx.upload_dir, out)
+        (ctx.run_dir / CELL_INDEX).write_text(json.dumps(report.index), encoding="utf-8")
         state.output_workbook = f"{ctx.run_ts}/output.xlsx"
         state.output_report = {"summary": report.summary(), "template": report.template,
                                "written": report.written, "placeholders": report.placeholders,
                                "skipped_formula": report.skipped_formula, "unplaced": report.unplaced,
                                "renamed": report.renamed, "year_cell": report.year_cell, "notes": report.notes,
-                               "completed": report.completed}
+                               "completed": report.completed, "links": report.links}
         store.log_event(state, RunEvent(kind="info", message=report.summary()))
     except Exception as exc:
         store.log_event(state, RunEvent(kind="agent_error", agent="excel_writer",
                                         message=f"workbook export failed: {type(exc).__name__}: {exc}",
                                         data={"traceback": traceback.format_exc()[-2000:]}))
+
+
+def rewrite_workbook(deal_id: str, change=None) -> DealState:
+    """Write the workbook again from the saved state, without running any agent or model (about a second).
+    `change(state)` is applied first, under the store lock, so an edit and its workbook are saved together."""
+    with store.edit(deal_id) as state:
+        if change is not None:
+            change(state)
+            issues.sync(state)
+        run_ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        _export(state, RunContext(deal_id=deal_id, run_ts=run_ts, run_dir=store.deal_dir(deal_id) / run_ts,
+                                  upload_dir=store.upload_dir(deal_id)))
+    return state
 
 
 class LazyLLM:

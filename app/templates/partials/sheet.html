@@ -1,0 +1,35 @@
+{# expects: g (sheet.grid) or none, wb, deal, running #}
+{% if g %}
+<div class="fx" role="group" aria-label="Formula bar">
+  <span class="fx-ref" id="fx-ref">–</span><span class="fx-f">fx</span><span class="fx-val" id="fx-val">Click a cell to see its formula and its source</span>
+  <span class="fx-legend">
+    {% if g.counts.review %}<span><i class="sw rev"></i>{{ g.counts.review }} to review</span>{% endif %}
+    {% if g.counts.fail %}<span><i class="sw bad"></i>{{ g.counts.fail }} fail a check</span>{% endif %}
+    {% if g.counts.edit %}<span><i class="sw edit"></i>{{ g.counts.edit }} changed by you</span>{% endif %}
+  </span>
+</div>
+<style>{% for n, css in g.styles %}.xg td.{{ n }}{ {{ css }} }{% endfor %}</style>
+<div class="xg-wrap {% if running %}stale{% endif %}" id="xg-wrap" tabindex="0" data-sheet="{{ g.title }}" data-header="{{ g.header }}" aria-label="{{ g.title }}">
+  <table class="xg"><colgroup><col style="width:44px">{% for c in g.cols %}<col style="width:{{ c.w }}px">{% endfor %}</colgroup>
+    <thead><tr><th class="rh"></th>{% for c in g.cols %}<th class="{% if c.c == g.label_col %}lab{% endif %}" data-col="{{ c.l }}">{{ c.l }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% set lab = (g.cols | selectattr("c", "equalto", g.label_col) | map(attribute="l") | first) or "" %}
+    {% for row in g.rows %}<tr{% if row.n == g.header %} class="hdrow"{% endif %}><th class="rh" data-row="{{ row.n }}">{{ row.n }}</th>
+      {%- for c in row.cells -%}{% set mk = g.marks.get(c.ref) %}
+      <td data-r="{{ c.ref }}" class="{{ c.s }}{% if c.n %} n{% endif %}{% if c.wrap %} wr{% endif %}{% if c.ref == lab ~ row.n %} lab{% endif %}{% if mk %} {{ mk[0] }}{% endif %}"
+        {%- if c.span %} colspan="{{ c.span[0] }}" rowspan="{{ c.span[1] }}"{% endif %}{% if c.f %} data-f="{{ c.f }}"{% elif c.raw is number %} data-v="{{ c.raw }}"{% endif %}{% if mk and mk[1] %} title="{{ mk[1] }}"{% endif %}>{{ c.v }}</td>
+      {%- endfor %}</tr>
+    {% endfor %}
+    </tbody></table>
+</div>
+<div class="xtabs" role="tablist" aria-label="Sheets">
+  {% for n in wb.sheets %}{% set cl = wb.index.get(n, {}).get("client") %}<button type="button" role="tab"{% if cl %} class="client" title="{{ cl.file }}, {{ cl.places }}. {{ cl.how }}."{% endif %} data-sheet-tab="{{ n }}" aria-selected="{{ 'true' if n == g.title else 'false' }}">{{ n }}</button>{% endfor %}
+  <span class="sp"></span>
+  <span class="xhint">{% if running %}{{ icon("loader-circle", "spin") }}Updating…{% else %}Type over a figure to change it. Formulas are locked.{% endif %}</span>
+</div>
+{% else %}
+<div class="empty-state">{{ icon("loader-circle", "spin") if running else icon("file-spreadsheet") }}
+  <strong>{{ "The agent is filling the workbook" if running else "No workbook yet" }}</strong>
+  <span>{% if running %}It opens here when the run finishes, usually within a minute or two.{% elif state.files %}Run Data Entry from the top of the page. The filled FSA template opens here.{% else %}Upload the client's files first, then run Data Entry.{% endif %}</span>
+  {% if not state.files %}<a class="btn" href="/deals/{{ deal.id }}?step=documents">Go to Documents</a>{% endif %}</div>
+{% endif %}

@@ -19,6 +19,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from ppa.agents.base import Agent, AgentResult, RunContext
+from ppa.agents.data_entry.remembered import Remembered
 from ppa.agents.data_entry.schema import MappingBatch
 from ppa.intake.classifier import SUPPORTING_TYPES
 from ppa.intake import segments
@@ -61,6 +62,16 @@ def _option_id(answer: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _part(t: SourceTable, row: SourceRow, period: str, unit: str | None, sign: int) -> dict:
+    """Where one client figure sits, so the workbook can link to it: the file, the sheet and cell (or the PDF
+    page, line and year column), the figure as printed, its unit, and whether GT's sign turns it round."""
+    out = {"file": t.file, "stored": t.stored, "sheet": t.sheet, "page": t.page, "cell": row.cells.get(period),
+           "value": row.values[period], "unit": unit, "sign": sign}
+    if t.page is not None:
+        out["col"] = t.periods.index(period)
+    return out
+
+
 class DataEntryAgent(Agent):
     name = "data_entry"
     title = "Data entry"
@@ -84,10 +95,12 @@ class DataEntryAgent(Agent):
         questions: list[Question] = []
         notes: list[str] = []
         self._model_calls, self._model_failures = 0, []     # (where, error) per failed mapping call
+        self._memo = Remembered(ctx.run_dir.parent, PROMPT, state.mapping_log)
 
         # 1. tables
         tables: list[SourceTable] = []
         seen_hashes: dict[str, str] = {}
+        read_files: list[str] = []
         for f in state.files:
             if f.role != "client_data" or f.kind not in ("excel", "csv", "pdf"):
                 continue
@@ -111,7 +124,15 @@ class DataEntryAgent(Agent):
                 notes.append(f"Could not read {f.original_name}: {type(exc).__name__}: {exc}")
                 continue
             notes.extend(file_notes)
+            for t in found:
+                t.stored = f.name          # two uploads can share a display name; their stored names differ
+            read_files.append(f.name)
             tables.extend(found)
+        source_tables = [{"file": t.file, "stored": t.stored, "sheet": t.sheet, "page": t.page, "unit": t.unit,
+                          "classification": t.classification, "periods": list(t.periods), "title": t.title,
+                          # the printed lines read as rows, so the PDF tab cuts the same lines into columns
+                          "lines": [int(r.key.rsplit("|L", 1)[1]) for r in t.rows] if t.page is not None else []}
+                         for t in tables]
         note_tables = [t for t in tables if t.classification == "notes"]
         segment_tables = [t for t in tables if t.classification == "segments"]
         tables = [t for t in tables if t.classification in ("pnl", "bs", "projections", "other", "cashflow")]
@@ -122,7 +143,7 @@ class DataEntryAgent(Agent):
         supporting = self._supporting(state)
         if not fin_tables:
             questions.append(Question(id=_qid("no_tables"), agent=self.name, field_path="financials",
-                                      blocking=True, text="No financial tables with year columns were found in "
+                                      blocking=True, title="No financial tables found", text="No financial tables with year columns were found in "
                                       "the uploaded files. Which file holds the P&L and balance sheet?"))
             return AgentResult(updates={"supporting": supporting}, questions=questions, notes=notes)
         ctx.log(f"found {len(fin_tables)} table(s): " + "; ".join(t.where for t in fin_tables))
@@ -136,6 +157,7 @@ class DataEntryAgent(Agent):
             if unit is None:
                 questions.append(Question(
                     id=qid, agent=self.name, field_path=f"financials.unit.{t.where}", blocking=True,
+                    title=f"Unit of {t.where}",
                     text=f"What unit are the figures in {t.where} in? No unit caption was found.",
                     options=[f"{lab} [{code}]" for code, lab in UNIT_OPTIONS]))
             table_units[t.where] = unit
@@ -153,6 +175,7 @@ class DataEntryAgent(Agent):
         proj: dict[str, dict[str, Val[float]]] = {}
         raw_inputs: dict[str, dict[str, list[tuple[float, SourceRef, str, SourceRow]]]] = defaultdict(lambda: defaultdict(list))
         source_totals: dict[str, dict[str, tuple[float, str]]] = defaultdict(dict)
+        client_totals: dict[str, dict[str, dict]] = defaultdict(dict)      # the cell behind each source total
         fallback: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
         table_summaries = []
         checks = []
@@ -178,15 +201,19 @@ class DataEntryAgent(Agent):
                     except ValueError:
                         continue
                     if li.is_subtotal:
+                        client_totals[li.id].setdefault(
+                            period, _part(t, row, period, unit, -1 if li.statement == "bs" and val < 0 else 1))
                         source_totals[li.id].setdefault(period, (abs(val) if li.statement == "bs" else val,
                                                                  f"{t.where} {row.cells.get(period, '')}"))
                         if li.fallback_input:   # used only if the file has no detail lines for it
                             fval = -val if (fsa.is_expense(li.id) and flip.get("_expenses")) else val
                             ref = SourceRef(file=t.file, sheet=t.sheet, page=t.page, cell=row.cells.get(period),
                                             quote=f"{row.label}: {v:,.2f} {units.LABELS.get(unit, unit)}"[:200])
-                            fallback[li.id][period].append((fval, ref, dec.confidence, row))
+                            fallback[li.id][period].append((fval, ref, dec.confidence, row,
+                                                            [_part(t, row, period, unit, 1 if fval == val else -1)]))
                         continue
-                    if flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses")):
+                    turned = bool(flip.get(li.section) or (fsa.is_expense(li.id) and flip.get("_expenses")))
+                    if turned:
                         val = -val
                     plan = splits.get(row.key)
                     if plan and period in plan["ok"]:
@@ -202,11 +229,13 @@ class DataEntryAgent(Agent):
                             tagged = dataclasses.replace(sub, label=f"{sub.label} ({blk.ref})")
                             tagged.group = f"{t.file}|{t.sheet or t.page}"   # merge with its face table
                             raw_inputs[sd.fsa_id][period].append(
-                                (sign * units.convert(sv, plan["unit"], base_unit), sref, sd.confidence, tagged))
+                                (sign * units.convert(sv, plan["unit"], base_unit), sref, sd.confidence, tagged,
+                                 [_part(nt, sub, period, plan["unit"], int(sign))]))
                         continue
                     ref = SourceRef(file=t.file, sheet=t.sheet, page=t.page, cell=row.cells.get(period),
                                     quote=f"{row.label}: {v:,.2f} {units.LABELS.get(unit, unit)}"[:200])
-                    raw_inputs[li.id][period].append((val, ref, dec.confidence, row))
+                    raw_inputs[li.id][period].append((val, ref, dec.confidence, row,
+                                                      [_part(t, row, period, unit, -1 if turned else 1)]))
 
         # A total with no detail lines in any file (e.g. projections give one "Tax" line) is carried as its
         # main input line, so the statement still adds up; the reasoning says so.
@@ -309,6 +338,7 @@ class DataEntryAgent(Agent):
             where = [g[0][1].file + (f" › {g[0][1].sheet}" if g[0][1].sheet else "") for g in groups]
             questions.append(Question(
                 id=_qid("conflict", fid, period), agent=self.name, field_path=f"financials.{fid}.{period}",
+                title=f"{fsa.by_id()[fid].label} {period} differs between files",
                 text=(f"{fsa.by_id()[fid].label} {period} differs between files: "
                       + "; ".join(f"{w} = {t:,.2f}" for w, t in zip(where, totals))
                       + f". Using {where[0]}. Which is correct?"),
@@ -351,6 +381,8 @@ class DataEntryAgent(Agent):
                                    splits, checks, periods_a + periods_e)
         master += self._segment_rows(segment_tables, periods_a, periods_e)
         master += self._scenario_rows(scenario_tables, fin_tables, periods_a)
+        for g in explained_gaps:         # client total less its own lines: linked to both in the workbook
+            g["parts"] = {p: [client_totals[g["gap_of"]][p]] for p in g["values"] if p in client_totals[g["gap_of"]]}
         master += explained_gaps
         if segment_tables:
             notes.append("Revenue by segment listed in Master Data as reported ("
@@ -358,7 +390,8 @@ class DataEntryAgent(Agent):
                                             for t in segment_tables})) + "), for reference; not added to the FSA.")
         fin = Financials(historicals=hist, projections=proj, periods_actual=periods_a, periods_estimate=periods_e,
                          unit=base_unit, checks=checks, tables=table_summaries, note_splits=split_views,
-                         segment_labels=seg_plan.labels, master_rows=master)
+                         segment_labels=seg_plan.labels, master_rows=master, client_totals=dict(client_totals),
+                         source_tables=source_tables, source_files=read_files)
         found = {k: len(v) for k, v in supporting.items() if k in SUPPORTING_TYPES and v}
         if found:
             notes.append("Supporting schedules found: " + ", ".join(
@@ -383,6 +416,7 @@ class DataEntryAgent(Agent):
         kept.append(Question(
             # a new id every run, so an answer given while the model was still down never unblocks a later run
             id=_qid("model_unavailable", uuid.uuid4().hex[:8]), agent=self.name, field_path="financials", blocking=True,
+            title="The model could not be reached",
             text=(f"The model could not be reached for {n_fail} of {n_calls} mapping call(s) ({reason}). "
                   "Rows it would have mapped are unmapped, so the statements would not add up. Data entry has "
                   "stopped without writing figures. Re-run once the model is available."),
@@ -510,7 +544,8 @@ class DataEntryAgent(Agent):
                                 label=f"Less: {fsa.by_id()[lease_id].label} shown on its own row",
                                 values={p: -amount}, cells={}, heading=row.heading)
                 adj.group = group(main[0])
-                raw_inputs[main_id][p].append((-amount, lease[0][1], main[0][2], adj))
+                raw_inputs[main_id][p].append((-amount, lease[0][1], main[0][2], adj,
+                                               [{**x, "sign": -x["sign"]} for e in lease for x in e[4]]))
                 adjusted.append(f"{fsa.by_id()[main_id].label} {p}")
         if adjusted:
             notes.append("Lease amounts from the lease note are already inside the statement line; taken out of "
@@ -534,15 +569,16 @@ class DataEntryAgent(Agent):
         for fid, period, entries in used_entries:
             li = by_id[fid]
             target, sign = (li.writes_to, li.write_sign) if li.writes_to else (fid, 1)
-            for val, ref, conf, row in entries:
+            for val, ref, conf, row, parts in entries:
                 key = (li.statement, target, mapper.normalise_label(segments.clean(row.label)) or row.label)
                 r = rows.get(key)
                 if r is None:
                     r = rows[key] = {"statement": li.statement, "fsa_id": target, "label": row.label,
                                      "heading": getattr(row, "heading", "") or "", "sources": [], "review": [],
-                                     "values": {}, "role": "input"}
+                                     "values": {}, "parts": {}, "role": "input"}
                     order.append(key)
                 r["values"][period] = round(r["values"].get(period, 0.0) + sign * val, 6)
+                r["parts"].setdefault(period, []).extend({**x, "sign": x["sign"] * sign} for x in parts)
                 w = where(ref)
                 if w not in r["sources"]:
                     r["sources"].append(w)
@@ -574,10 +610,14 @@ class DataEntryAgent(Agent):
                 if row.key in used_keys and row.key not in kept_flag:
                     continue
                 d = row_map.get(row.key)
-                vals = {}
+                vals, parts = {}, {}
                 for p_, v in row.values.items():
+                    # a plan column for a year that is actual elsewhere is shown in that year's column
+                    col = p_[:-1] + "A" if p_ not in periods and p_[:-1] + "A" in periods \
+                        and p_[:-1] + "A" not in row.values else p_
                     try:
-                        vals[p_] = round(units.convert(v, unit, base_unit), 6)
+                        vals[col] = round(units.convert(v, unit, base_unit), 6)
+                        parts[col] = [_part(t, row, p_, unit, 1)]
                     except ValueError:
                         pass
                 if row.key in kept_flag:      # used on the face; attach the note flag to its Master row
@@ -600,7 +640,8 @@ class DataEntryAgent(Agent):
                 if row.key in src_fail:
                     review.append(f"Client total does not equal the lines above it ({', '.join(src_fail[row.key])}).")
                 out.append({"statement": stmt, "fsa_id": None, "label": row.label, "heading": row.heading or "",
-                            "sources": [f"{t.where}"], "review": review, "values": vals, "role": role})
+                            "sources": [f"{t.where}"], "review": review, "values": vals, "parts": parts,
+                            "role": role})
         for r in out:
             r["review"] = " ".join(r["review"])
             r["sources"] = "; ".join(r["sources"])
@@ -624,13 +665,12 @@ class DataEntryAgent(Agent):
                 if re.match(r"^\s*(total\s+)?(revenue from operations|segment revenue|total revenue)\b",
                             segments.clean(row.label), re.I):
                     part = "Segment results"     # rows after the revenue total are results
-                vals = {}
+                vals, parts = {}, {}
                 for p_, v in row.values.items():
                     if v is None:
                         continue
-                    if p_.endswith("E") and p_[:-1] in actual_years:
-                        p_ = p_[:-1] + "A"
-                    vals[p_] = v
+                    col = p_[:-1] + "A" if p_.endswith("E") and p_[:-1] in actual_years else p_
+                    vals[col], parts[col] = v, [_part(t, row, p_, t.unit, 1)]
                 key = (this_part, row.label, tuple(sorted(vals.items())))
                 if not vals or key in seen:
                     continue
@@ -639,7 +679,7 @@ class DataEntryAgent(Agent):
                 out.append({"statement": "pnl", "fsa_id": None, "role": "reference",
                             "label": f"{segments.clean(row.label)} ({'rate' if is_rate else unit})",
                             "heading": this_part,
-                            "sources": t.where, "values": vals,
+                            "sources": t.where, "values": vals, "parts": parts,
                             "review": ("Exchange rate assumed in the file (reference)." if is_rate else
                                        f"Segment figure as reported, in {unit}; reference only, not added to the FSA.")})
         return out
@@ -679,6 +719,7 @@ class DataEntryAgent(Agent):
                 chosen = items[0][1]
                 questions.append(Question(
                     id=qid, agent=self.name, field_path="financials.scenario", blocking=False,
+                    title=f"Which case of the {cls.upper()} to use",
                     text=f"{file} has {len(items)} cases of the {cls.upper()} ({', '.join(names)}). GT's FSA "
                          f"holds one; '{chosen.sheet or chosen.title}' is used for now. Which case should feed it?",
                     options=[t.sheet or t.title for _, t in items]))
@@ -699,8 +740,11 @@ class DataEntryAgent(Agent):
             unit = units.LABELS.get(t.unit or "", t.unit or "unit not stated")
             case = DataEntryAgent.scenario_of(t) or (t.sheet or t.title)
             for row in t.rows:
-                vals = {(p_[:-1] + "A" if p_.endswith("E") and p_[:-1] in actual_years else p_): v
-                        for p_, v in row.values.items() if v is not None}
+                vals, parts = {}, {}
+                for p_, v in row.values.items():
+                    if v is not None:
+                        col = p_[:-1] + "A" if p_.endswith("E") and p_[:-1] in actual_years else p_
+                        vals[col], parts[col] = v, [_part(t, row, p_, t.unit, 1)]
                 if not vals:
                     continue
                 review = f"{case.title()} case as reported, in {unit}; reference only, not added to the FSA."
@@ -711,7 +755,7 @@ class DataEntryAgent(Agent):
                 out.append({"statement": "bs" if t.classification == "bs" else "pnl", "fsa_id": None,
                             "role": "reference", "label": f"{row.label.strip()} ({unit})",
                             "heading": f"{case.title()} case (not used)", "sources": t.where,
-                            "values": vals, "review": review})
+                            "values": vals, "parts": parts, "review": review})
         return out
 
     # ------------------------------------------------------------------ duplicate statements
@@ -1014,6 +1058,7 @@ class DataEntryAgent(Agent):
 
     def _llm_map(self, ctx, t: SourceTable, rows: list[SourceRow], notes: list[str], state,
                  allowed_ids: set[str] | None = None, context: str = ""):
+        """The model's FSA line for each row; rows it has already placed on an earlier run keep that answer."""
         from ppa.llm.provider import LLMError, LLMRequest, PolicyDenied
         if allowed_ids is not None:
             allowed = [li for li in fsa.catalog() if li.id in allowed_ids]
@@ -1022,26 +1067,38 @@ class DataEntryAgent(Agent):
                        if t.classification not in ("pnl", "bs") or li.statement == t.classification]
         canon = "\n".join(f"{li.id} | {li.label} | {li.statement} | {li.section}" + (" | subtotal" if li.is_subtotal else "")
                           for li in allowed)
+        valid = {li.id for li in allowed}
         lines = []
-        for i, r in enumerate(rows, 1):
+        for r in rows:
             vals = ", ".join(f"{p}={v:,.1f}" for p, v in list(r.values.items())[:3])
             head = r.heading or "—"
             sec = getattr(r, "section", "")
             if sec and sec != r.heading:
                 head = f"{sec} › {head}"
-            lines.append(f"#{i} | {r.label} | heading: {head} | before: {r.prev_label or '—'} | "
+            lines.append(f"{r.label} | heading: {head} | before: {r.prev_label or '—'} | "
                          f"after: {r.next_label or '—'} | {vals}")
+        memo = getattr(self, "_memo", None) or Remembered(ctx.run_dir.parent, PROMPT, state.mapping_log)
+        before = memo.reused
+        scope = f"{t.where}|{t.classification}|{','.join(sorted(allowed_ids or ()))}|{context}"
+        keys = [memo.key(scope, ln) for ln in lines]
+        known = [memo.get(k, r, valid | {"unmapped", mapper.IGNORE}) for k, r in zip(keys, rows)]
+        if memo.reused > before:
+            ctx.log(f"{t.where}: {memo.reused - before} line(s) keep the model's earlier placement")
+        ask = [i for i, a in enumerate(known) if a is None]
+        if not ask:
+            memo.save()
+            return known
         content = (f"Table: {t.where} (looks like: {t.classification}; periods {', '.join(t.periods)})\n\n"
                    + (f"{context}\n\n" if context else "") +
-                   f"Canonical list:\n{canon}\n\nSource rows to map:\n" + "\n".join(lines))
+                   f"Canonical list:\n{canon}\n\nSource rows to map:\n" + "\n".join(f"#{n} | {lines[i]}" for n, i in enumerate(ask, 1)))
         fallback = [("unmapped" if not re.match(r"^\s*(total|profit|loss)", r.label, re.I) else "unmapped",
-                     "low", "Not matched by synonyms; model unavailable.", "none") for r in rows]
+                     "low", "Not matched by synonyms; model unavailable.", "none") if a is None else a for r, a in zip(rows, known)]
         if ctx.llm is None:
             return fallback
         self._model_calls = getattr(self, "_model_calls", 0) + 1
         try:
             res = ctx.llm.complete(LLMRequest(
-                agent=self.name, purpose=f"map {len(rows)} rows · {t.where}", role="mapping",
+                agent=self.name, purpose=f"map {len(ask)} rows · {t.where}", role="mapping",
                 system_prompt_file=PROMPT, user_content=content, schema=MappingBatch,
                 cwd=ctx.llm_dir(self.name, re.sub(r"[^A-Za-z0-9]+", "_", t.where)[:60])))
         except PolicyDenied as exc:
@@ -1053,17 +1110,18 @@ class DataEntryAgent(Agent):
                 self._model_failures = []
             self._model_failures.append((t.where, str(exc)[:200]))
             return fallback
-        valid = {li.id for li in allowed}
         by_row = {m.row: m for m in res.data.mappings}
-        out = []
-        for i, _ in enumerate(rows, 1):
-            m = by_row.get(i)
+        out = list(known)
+        for n, i in enumerate(ask, 1):
+            m = by_row.get(n)
             if m is None:
-                out.append(("unmapped", "low", "Model returned no mapping for this row.", "llm"))
+                out[i] = ("unmapped", "low", "Model returned no mapping for this row.", "llm")
             elif m.fsa_id in valid or m.fsa_id in ("unmapped", mapper.IGNORE):
-                out.append((m.fsa_id, m.confidence, m.reasoning, "llm"))
+                out[i] = (m.fsa_id, m.confidence, m.reasoning, "llm")
+                memo.put(keys[i], out[i])
             else:
-                out.append(("unmapped", "low", f"Model suggested unknown id '{m.fsa_id}'.", "llm"))
+                out[i] = ("unmapped", "low", f"Model suggested unknown id '{m.fsa_id}'.", "llm")
+        memo.save()
         return out
 
     @staticmethod
@@ -1135,6 +1193,7 @@ class DataEntryAgent(Agent):
             detail = "; ".join(f"{c.period}: shown {reconcile.fmt(c.actual)} vs lines {reconcile.fmt(c.expected)} "
                                f"(diff {reconcile.fmt(c.diff)})" for c in cs)
             out.append(Question(id=_qid("check", key), agent=self.name, field_path="financials.checks",
+                                title=f"{head} does not add up",
                                 text=f"{head} does not add up. {detail}, in source units. The line items are "
                                      "used and the client's total is ignored. Please confirm.", options=ack))
         # rebuilt subtotals vs client totals, grouped by subtotal
@@ -1169,10 +1228,10 @@ class DataEntryAgent(Agent):
                     # figures) next to its note, instead of asking
                     note, where = fn
                     explained_gaps.append({
-                        "statement": "pnl", "fsa_id": None, "role": "reference",
+                        "statement": "pnl", "fsa_id": None, "role": "reference", "gap_of": sid,
                         "label": f"{lab}: client's figure less its lines (one-off per client's note)",
                         "heading": "Explained by the client's note", "sources": where,
-                        "values": {c.period: round((c.expected or 0) - (c.actual or 0), 2) for c in cs},
+                        "values": {c.period: round((c.expected or 0) - (c.actual or 0), 6) for c in cs},
                         "review": (f"Client's {lab} differs from its own lines; its note says: \"{note[:160]}\". "
                                    f"The FSA shows {lab} from the lines (before the one-off); the client's "
                                    f"reported figure is {'lower' if sum((c.expected or 0) - (c.actual or 0) for c in cs) < 0 else 'higher'} "
@@ -1182,12 +1241,14 @@ class DataEntryAgent(Agent):
                                      f"note ({where}); listed in Master Data, no question raised.")
                     pl = []
             if pl:
-                detail = "; ".join(f"{c.period}: lines give {reconcile.fmt(c.actual)} vs client {reconcile.fmt(c.expected)}"
-                                   for c in cs)
+                detail = ("| Year | Client's lines add to | Client's own figure | Difference |\n|---|--:|--:|--:|\n"
+                          + "\n".join(f"| {c.period} | {reconcile.fmt(c.actual)} | {reconcile.fmt(c.expected)} | "
+                                      f"{reconcile.fmt(c.diff)} |" for c in cs))
                 hint = (f" Lines shown as zero: {', '.join(zero_lines)}." if zero_lines else "")
                 out.append(Question(
                     id=_qid("check", "sub", sid), agent=self.name, field_path=f"financials.checks.{sid}",
-                    text=(f"The client's {lab} does not match its own lines ({detail}). A cost or income line is "
+                    title=f"The client's {lab} does not match its own lines",
+                    text=(f"The client's {lab} does not match its own lines:\n\n{detail}\n\nA cost or income line is "
                           f"missing, shown as zero or mapped to the wrong FSA line.{hint} Everything below {lab} "
                           "carries the same gap."),
                     options=["I will upload corrected figures", "Accept the client's lines as they are"]))
@@ -1202,6 +1263,7 @@ class DataEntryAgent(Agent):
                                for c in cs)
             out.append(Question(
                 id=_qid("check", "sub", sid), agent=self.name, field_path=f"financials.checks.{sid}",
+                title=f"{fsa.by_id()[sid].label} does not match the client's total",
                 text=(f"{fsa.by_id()[sid].label} rebuilt from the mapped lines does not match the client's own "
                       f"total ({detail}). A line is probably unmapped, mapped to the wrong FSA line or mis-signed: "
                       "check the open mapping questions first."),
@@ -1217,9 +1279,13 @@ class DataEntryAgent(Agent):
                                          for c in own})[:6])
                      + "), so a line is missing from the file. ") if own else \
                     "Check the lines flagged in Master Data's Review column. "
+            table = ("| Year | Total assets | Equity + liabilities | Difference |\n|---|--:|--:|--:|\n"
+                     + "\n".join(f"| {c.period} | {reconcile.fmt(c.actual)} | {reconcile.fmt(c.expected)} | "
+                                 f"**{reconcile.fmt(c.diff)}** |" for c in bal))
             out.append(Question(
                 id=_qid("check", "balance"), agent=self.name, field_path="financials.checks.balance", blocking=True,
-                text=f"The FSA balance sheet does not balance ({detail}). {cause}Upload corrected figures, or "
+                title=f"The balance sheet does not balance in {len(bal)} year{'s' if len(bal) != 1 else ''}",
+                text=f"The FSA balance sheet does not balance:\n\n{table}\n\n{cause}Upload corrected figures, or "
                      "accept and the difference stays visible in the BS Check row.",
                 options=["Re-run after fixing mappings", "Accept as is (I will explain the difference)"]))
         return out
@@ -1268,6 +1334,7 @@ class DataEntryAgent(Agent):
             if any(q.id == qid for q in out):
                 continue
             out.append(Question(id=qid, agent=self.name, field_path="mapping_log." + d.id,
+                                title=f"Where '{d.source_label}' belongs",
                                 text=text, blocking=False,
                                 options=[f"{li.label} [{li.id}]" for li in cands] + ["Ignore this line [ignore]"]))
         return out

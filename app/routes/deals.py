@@ -4,14 +4,15 @@ from __future__ import annotations
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
-from app.web import templates, workspace_context
+from app.web import choose_step, not_final, templates, waiting, workspace_context
 from ppa.orchestrator import runner
-from ppa.state import store
+from ppa.state import issues, store
 from ppa.state.models import DealMeta, RunEvent
 
 router = APIRouter()
 
-PANELS = {"files", "mappings", "questions", "agents", "workbook", "fsa", "consideration", "summary", "checks"}
+PANELS = {"files", "mappings", "agents", "consideration", "summary", "dealbar",
+          "agent_panel"}
 
 
 def _load(deal_id: str):
@@ -33,7 +34,7 @@ def deals_page(request: Request):
         rows.append({"id": meta.id, "name": meta.name, "target": meta.target, "standard": meta.standard,
                      "base_unit": meta.base_unit, "created": meta.created_at, "files": len(st.files),
                      "status": de.status if de else "not_run",
-                     "open_q": sum(1 for q in st.questions if not q.answer)})
+                     "open_q": waiting(st)["open"]})
     return templates.TemplateResponse(request, "deals.html", {"deals": rows})
 
 
@@ -43,7 +44,9 @@ def create_deal(name: str = Form(...), target: str = Form(""), acquirer: str = F
                 currency: str = Form("INR"), base_unit: str = Form("INR_mn"),
                 valuation_date: str = Form("")):
     meta = DealMeta(id=store.new_deal_id(name), name=name.strip(), target=target.strip(),
-                    acquirer=acquirer.strip(), client=client.strip(), standard=standard,
+                    acquirer=acquirer.strip(), standard=standard,
+                    # no client code is asked for: mapping fixes are remembered per target company
+                    client=(client or target).strip(),
                     currency=currency, base_unit=base_unit, valuation_date=valuation_date or None)
     store.create_deal(meta)
     return RedirectResponse(f"/deals/{meta.id}", status_code=303)
@@ -83,14 +86,25 @@ def create_demo(kind: str = Form("full")):
 
 
 @router.get("/deals/{deal_id}", response_class=HTMLResponse)
-def workspace(request: Request, deal_id: str, fid: str = "", period: str = "", mid: str = ""):
-    """?fid=&period= (or ?mid=) opens the evidence panel on load: a link to one figure's evidence."""
+def workspace(request: Request, deal_id: str, step: str = "", tab: str = "", fid: str = "", period: str = "",
+              mid: str = ""):
+    """One step of the deal (?step=documents|workspace|mapping). ?fid=&period= opens the workspace on that
+    figure's cell; ?mid= opens the evidence for one client line."""
     from urllib.parse import urlencode
-    ctx = workspace_context(_load(deal_id))
-    if fid and period:
+    from app.sheet import ensure_indexed
+    state = ensure_indexed(_load(deal_id))
+    ctx = workspace_context(state)
+    ctx["goto"] = ctx["cell_refs"].get((fid, period), "")
+    if ctx["goto"]:
+        step = step or "workspace"
+    elif fid and period:                     # a line with no cell of its own on GT's sheet
         ctx["open_ev"] = f"/deals/{deal_id}/evidence/cell?" + urlencode({"fid": fid, "period": period})
+        step = step or "workspace"
     elif mid:
         ctx["open_ev"] = f"/deals/{deal_id}/evidence/mapping?" + urlencode({"mid": mid})
+        step = step or "mapping"
+    ctx["step"] = choose_step(state, step, ctx["running"])
+    ctx["tab"] = tab
     return templates.TemplateResponse(request, "workspace.html", ctx)
 
 
@@ -99,10 +113,12 @@ def panel(request: Request, deal_id: str, panel: str):
     if panel not in PANELS:
         raise HTTPException(404)
     ctx = workspace_context(_load(deal_id))
+    ctx["tab"] = request.query_params.get("tab", "")
+    ctx["step"] = request.query_params.get("step", "")
     resp = templates.TemplateResponse(request, f"partials/{panel}.html", ctx)
     # The agent board polls while a run is live; on the first poll after it ends, tell the other
     # panels (questions, mappings, workbook) to refresh.
-    if panel == "agents" and request.query_params.get("polling") and not ctx["running"]:
+    if panel in ("agents", "dealbar") and request.query_params.get("polling") and not ctx["running"]:
         resp.headers["HX-Trigger"] = "agents-done"
     return resp
 
@@ -115,6 +131,8 @@ def run(request: Request, deal_id: str, agent: str = Form("")):
     if not started:
         store.log_event(state, RunEvent(kind="info", message="run already in progress"))
         store.save(state)
+    if not request.headers.get("HX-Request"):      # the deal bar's button: a plain form post from any step
+        return RedirectResponse(f"/deals/{deal_id}?step=workspace", status_code=303)
     ctx = workspace_context(store.load(deal_id))
     ctx["running"] = ctx["running"] or started
     resp = templates.TemplateResponse(request, "partials/agents.html", ctx)
@@ -132,11 +150,17 @@ def run_log(request: Request, deal_id: str):
 
 
 @router.get("/deals/{deal_id}/download")
-def download(deal_id: str):
+def download(deal_id: str, draft: int = 0):
     state = _load(deal_id)
     if not state.output_workbook:
         raise HTTPException(404, "No workbook produced yet")
     path = (store.deal_dir(deal_id) / state.output_workbook).resolve()
     if store.deal_dir(deal_id).resolve() not in path.parents or not path.exists():
         raise HTTPException(404)
-    return FileResponse(path, filename=f"{state.deal.id}_output.xlsx")
+    if not draft:                                # no "final" while something blocks it; the draft is always there
+        why = not_final(state)
+        if why:
+            raise HTTPException(409, f"The final workbook is not ready: {why} Download the draft instead.")
+    note = issues.balance_note(state)
+    tag = "" if not draft else ("_DRAFT_does-not-balance" if note and not note[1] else "_DRAFT")
+    return FileResponse(path, filename=f"{state.deal.id}{tag}_output.xlsx")

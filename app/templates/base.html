@@ -3,29 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}PPA Workbench · GT Valuations{% endblock %}</title>
+  <title>{% block title %}PPA Workbench{% endblock %}</title>
   <link rel="stylesheet" href="{{ asset('app.css') }}">
   <script src="{{ asset('htmx.min.js') }}"></script>
+  <script src="{{ asset('ui.js') }}" defer></script>
+  <script src="{{ asset("sheet.js") }}" defer></script>
 </head>
-<body>
-  <div class="util"><div class="wrap">
-    <span>Valuations · Purchase Price Allocation</span>
-    <span class="sp"></span>
-    <span class="lock" title="Client files and results are kept in the data folder on this machine">Local workspace: client files stay on this machine</span>
-  </div></div>
-  <header class="hdr"><div class="wrap">
-    {% set logo = brand_logo() %}<a class="logo" href="/" aria-label="GT · all deals">{% if logo %}<img src="{{ logo }}" alt="GT">{% else %}<span class="wordmark">GT</span>{% endif %}</a>
-    <div class="app"><b>PPA Workbench</b><span>Purchase price allocation</span></div>
-    {% block crumb %}{% endblock %}
-    <span class="sp"></span>
-    <nav>{% block nav %}<a href="/" class="on">Deals</a>{% endblock %}</nav>
+<body class="{% block body_class %}{% endblock %}">
+<div class="shell">
+  <header class="hdr"><div class="hdr-in">
+    {% set logo = brand_logo() %}
+    <a class="brand" href="/" aria-label="All deals">{% if logo %}<img class="logo" src="{{ logo }}" alt="GT">{% else %}<span class="wordmark">GT</span>{% endif %}</a>
+    <span class="app">PPA Workbench</span>
+    <nav>{% block nav %}<a href="/" aria-current="page">Deals</a>{% endblock %}</nav>
   </div></header>
-  {% block bar %}{% endblock %}
-  <main class="{% block mainclass %}wrap{% endblock %}">{% block content %}{% endblock %}</main>
-  <footer class="foot"><div class="wrap">
-    <span>Every figure traces to a GT formula or a cited source document. Agents suggest; analysts decide.</span>
-    <span class="sp"></span><span>GT Valuations</span>
-  </div></footer>
-  {% block drawer %}{% endblock %}
+  <main class="main">{% block content %}{% endblock %}</main>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+{% block drawer %}{% endblock %}
 </body>
 </html>

@@ -1,0 +1,24 @@
+<div class="actions" id="dealbar"
+  hx-get="/deals/{{ deal.id }}/panel/dealbar{% if running %}?polling=1{% endif %}"
+  hx-trigger="{% if running %}every 2000ms, {% endif %}agents-done from:body, agents-changed from:body, run-started from:body, workbook-changed from:body"
+  hx-swap="outerHTML" hx-disinherit="*">
+  <form method="post" action="/deals/{{ deal.id }}/run">
+    {% if running %}
+      <button class="btn busy" type="submit" disabled>{{ icon("loader-circle") }}Running</button>
+    {% elif has_run %}
+      <button class="btn" type="submit" {% if not state.files %}disabled{% endif %}>{{ icon("rotate-cw") }}Re-run</button>
+    {% else %}
+      <button class="btn primary" type="submit" {% if not state.files %}disabled title="Upload the client's files first"{% endif %}>{{ icon("play") }}Run Data Entry</button>
+    {% endif %}
+  </form>
+  {% if state.output_workbook %}
+    {% if not_final %}
+      <a class="btn" href="/deals/{{ deal.id }}/download?draft=1" title="{{ qs.label }}. The draft says what is still open.">{{ icon("download") }}Download draft</a>
+      <button class="btn primary" type="button" disabled title="Not ready: {{ not_final }}">{{ icon("lock") }}Final workbook</button>
+    {% elif qs.open %}
+      <a class="btn" href="/deals/{{ deal.id }}/download?draft=1" title="{{ qs.label }}">{{ icon("download") }}Download draft</a>
+    {% else %}
+      <a class="btn primary" href="/deals/{{ deal.id }}/download">{{ icon("download") }}Download workbook</a>
+    {% endif %}
+  {% endif %}
+</div>

@@ -4,6 +4,9 @@ Multi-agent assistant that fills GT's PPA template from client files. Spec: `CLA
 Built and ready to vet: **Data Entry** and **SPA Reader**. The other nine agents are specified
 (`ppa/agents/specs.py`) but not built yet.
 
+**Clickable prototype (UI journey, review scenario):**
+https://ppa-workbench.unfold.purpleblock.ai/?page=journey&frame=deals&scenario=review&state=default
+
 ## Dev machine (macOS/Linux)
 
 ```sh
